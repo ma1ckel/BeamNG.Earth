@@ -311,23 +311,35 @@ def rows(items, lines, x0, y0, photo, z_at, frame=None):
                     keep = _runs_of_true(flags, MIN_RUN)
                 else:
                     keep = flags
+                def _ground_z(xy):
+                    """Terrain Z at xy; None if unreadable — never invent a pad height."""
+                    if callable(z_at):
+                        try:
+                            return float(np.asarray(z_at(xy[0], xy[1])).ravel()[0])
+                        except Exception:
+                            return None
+                    try:
+                        return float(z_at)
+                    except (TypeError, ValueError):
+                        return None
+
                 for centre, ok in zip(cands, keep):
                     if not ok or centre is None:
                         continue
-                    if callable(z_at):
-                        try:
-                            z = float(np.asarray(z_at(centre[0], centre[1])).ravel()[0])
-                        except Exception:
-                            z = 0.0
-                    else:
-                        z = float(z_at or 0.0)
+                    z = _ground_z(centre)
+                    if z is None:
+                        continue
                     panel = fencesmod._french_panel_row(style, centre, tangent, STEP_M)
                     out.extend(fencesmod._forest_rows([panel], [z]))
                     if style == "gl_chain":
+                        # Hedge sits plot-side of the panel — sample its own XY (road-cut slope).
                         hp = centre + outward * 0.70
+                        hz = _ground_z(hp)
+                        if hz is None:
+                            continue
                         hedge = fencesmod._french_panel_row(
                             "hedge", hp, tangent, fencesmod.HEDGE_STEP_M)
-                        out.extend(fencesmod._forest_rows([hedge], [z]))
+                        out.extend(fencesmod._forest_rows([hedge], [hz]))
     if out:
         log.debug("galicia_roadside: panels+=%d", len(out))
     return out

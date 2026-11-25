@@ -88,6 +88,32 @@ class GaliciaRoadsideTest(unittest.TestCase):
         with patch.object(gr, "ON", False):
             self.assertEqual(gr.rows([], [road], 0.0, 0.0, None, 40.0, frame=FRAME), [])
 
+    def test_chain_hedge_samples_own_xy_z(self):
+        """Hedge sits plot-side of the panel — must not reuse the panel's Z on a slope."""
+        import fences
+        road = (np.array([[0.0, 0.0], [40.0, 0.0]]), 3.0, "residential", False)
+
+        def z_at(x, y):
+            return 10.0 + 2.0 * float(y)  # rises away from the road
+
+        with patch.object(gr, "_hash01", return_value=0.1), \
+             patch.object(gr, "_on_carriageway", return_value=False), \
+             patch.object(gr, "_near_junction", return_value=False), \
+             patch("fences._site_fence_covers", return_value=False), \
+             patch("fences.galicia_cierre", return_value="gl_chain"):
+            rows = gr.rows([], [road], 0.0, 0.0, None, z_at, frame=FRAME)
+        fence = [r for r in rows if r[0] == "fr_fence_gl_chain"]
+        hedge = [r for r in rows if r[0] == fences.G_HEDGE]
+        self.assertTrue(fence and hedge)
+        for r in fence + hedge:
+            self.assertAlmostEqual(r[3], 10.0 + 2.0 * r[2], places=1)
+        # Hedge is offset ~0.7 m from the panel; shared panel-Z would force equal heights.
+        self.assertAlmostEqual(
+            abs(np.median([r[2] for r in hedge]) - np.median([r[2] for r in fence])),
+            0.70, places=1)
+        self.assertNotAlmostEqual(
+            np.median([r[3] for r in hedge]), np.median([r[3] for r in fence]), places=1)
+
 
 if __name__ == "__main__":
     unittest.main()

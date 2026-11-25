@@ -256,7 +256,7 @@ def rows(items, lines, x0, y0, photo, z_at, frame=None):
     import buildings as bld
     out = []
     roads = _roads_from_lines(lines)
-    for spec, gmin, gmax in items:
+    for spec, _gmin, _gmax in items:
         if (spec.min_h or 0.0) > 0.5 or getattr(spec, "pilotis", None):
             continue
         if getattr(spec, "shop", None) or getattr(spec, "plain", None):
@@ -291,14 +291,12 @@ def rows(items, lines, x0, y0, photo, z_at, frame=None):
         depth = YARD_OUT_M
         style = fencesmod.galicia_cierre(getattr(spec, "seed", 0.5) or 0.5,
                                          max(1.5, depth), local=True)
+        # Never fall back to house gmin — that floats panels over a road cut.
+        if not callable(z_at):
+            continue
 
-        def _z(x, y, _g=float(gmin), _fn=z_at):
-            if _fn is None:
-                return _g
-            try:
-                return float(np.asarray(_fn(x, y)).ravel()[0])
-            except Exception:
-                return _g
+        def _z(x, y, _fn=z_at):
+            return float(np.asarray(_fn(x, y)).ravel()[0])
 
         c = ring.mean(0)
         for arc in arcs:

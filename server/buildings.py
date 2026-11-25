@@ -5985,8 +5985,8 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, galicia_fences=F
     galicia_fences: place vernacular Galician cierres (gl_chain / gl_hercules / gl_block) instead of the
     US wood fence — works without BNE_EU_ROAD_DETAILS. frame: EnuFrame for site_fences skip checks.
     photo: streetfront.PhotoPaving (orthophoto) — True/False fence detection; None falls back to hash share.
-    z_at: optional (x, y) -> ground Z for Galician fence panels (roadmesh.drawn_ground). Without it the
-    house's gmin is used and panels float over a road cut (Firmistáns DP-0205, 2026-11-25).
+    z_at: required (x, y) -> ground Z for fence panels (roadmesh.drawn_ground). Without a callable
+    z_at, street-front fences are skipped — never stamped to house gmin (Firmistáns float, 2026-11-25).
     """
     if not lines:
         return []
@@ -6112,11 +6112,12 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, galicia_fences=F
             # Orthophoto can force yes; else GALICIA_FENCE_SHARE hash (False does not suppress).
             place = _galicia_want_fence(
                 photo, a, d, Le, A[kseg], D[kseg], L2[kseg], SHALF[kseg], spec.seed)
-            if place:
+            if place and callable(z_at):
                 rows.extend(_galicia_front_fence(
                     spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin, driveway,
                     road_pack, local=bool(SMINOR[kseg]), z_at=z_at))
-        elif infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
+        elif (infer_fences and callable(z_at) and spec.roof != "flat" and not narrow
+              and _hash01(spec.seed, "fence") < FENCE_SHARE):
             rows.extend(_front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
                                      driveway, road_pack, z_at=z_at))
         p = a + d * (Le * f) + out * DOOR_OUT_M
@@ -6257,12 +6258,18 @@ def _galicia_want_fence(photo, a, d, Le, A, D, L2, half, seed):
 
 
 def _panel_ground_z(z_at, x, y, fallback):
-    """Ground Z at (x, y) via z_at, else fallback (house gmin). Matches galicia_roadside.rows."""
+    """Ground Z at (x, y) via z_at. On z_at failure return None (caller skips the panel).
+
+    fallback is only used when z_at is absent (unit tests of fence XY layout). Production always
+    passes drawn_ground — never stamp house gmin over a road cut.
+    """
     if callable(z_at):
         try:
             return float(np.asarray(z_at(x, y)).ravel()[0])
         except Exception:
-            pass
+            return None
+    if fallback is None:
+        return None
     return float(fallback)
 
 
@@ -6300,6 +6307,8 @@ def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None, z_a
                                                         np.asarray(roads[2], np.float64) + FENCE_CLEAR_M)).any():
                 continue
         pz = _panel_ground_z(z_at, float(p[0]), float(p[1]), z)
+        if pz is None:
+            continue
         rows.append([G_FENCE, round(float(p[0]), 2), round(float(p[1]), 2), round(pz, 2), yaw, 1.0, 1.3,
                      round(_hash01(spec.seed, "fr", k), 3)])
     return rows
@@ -6309,7 +6318,8 @@ def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=N
     """Galician cierre along the street front, parallel to the house wall (like site_fences / 43B).
 
     Independent of BNE_EU_ROAD_DETAILS. Flat-roof houses included. Chain style gets a hedge behind.
-    z_at: optional (x, y) -> ground Z per panel (else constant house gmin, which floats over a road cut).
+    z_at: (x, y) -> ground Z per panel. Without it, z (house gmin) is only for layout unit tests —
+    doors() refuses to call this without a callable z_at so panels never float over a road cut.
     """
     import fences as fencesmod
     line = _galicia_front_line(a, d, Le, A, D, L2, half)
@@ -6346,6 +6356,8 @@ def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=N
                 continue
         rank = round(_hash01(spec.seed, "es-fr", k), 3)
         pz = _panel_ground_z(z_at, float(p[0]), float(p[1]), z)
+        if pz is None:
+            continue
         rows.append([group, round(float(p[0]), 2), round(float(p[1]), 2), round(pz, 2),
                      yaw, 1.0, height, rank])
         if style == "gl_chain":
@@ -6353,6 +6365,8 @@ def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=N
             hp = p + toward_house * GALICIA_HEDGE_IN_M
             h_h = 1.8 + 0.18 * dmath.sin(float(hp.sum()) * 0.7)
             hz = _panel_ground_z(z_at, float(hp[0]), float(hp[1]), z)
+            if hz is None:
+                continue
             rows.append([fencesmod.G_HEDGE, round(float(hp[0]), 2), round(float(hp[1]), 2),
                          round(hz, 2), yaw, 1.0, h_h, rank])
     return rows
@@ -7292,8 +7306,8 @@ def road_tile(
         )
     if radii:
         items = _suppress_under_models(items, radii, x0, y0)
-    if props is not None and lines:
-        props.extend(doors(items, lines, x0, y0))
+    # Doors/fences are placed by earthd/blockworker with roadmesh.drawn_ground as z_at.
+    # Never call doors() here without z_at — street fences would stamp house gmin and float.
     meshes = build_parts(items, with_lod=True)
     bld = (
         (meshes, collider_boxes(items, x0, y0), collision_mesh(items))

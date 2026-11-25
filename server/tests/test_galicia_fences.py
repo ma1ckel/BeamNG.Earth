@@ -189,9 +189,24 @@ class GaliciaFrontFenceViaDoorsTest(unittest.TestCase):
         road = (np.array([(-50.0, 0.0), (200.0, 0.0)]), 4.0, "residential", False)
         self.assertLess(bld._hash01(spec.seed, "es-fence"), bld.GALICIA_FENCE_SHARE)
         rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
-                         infer_fences=False, galicia_fences=True)
+                         infer_fences=False, galicia_fences=True,
+                         z_at=lambda x, y: 40.0)
         fence = [r for r in rows if str(r[0]).startswith("fr_fence_gl_")]
         self.assertTrue(fence, "Galician cierre must appear via doors() alone")
+        self.assertTrue(any(r[0] == "door" for r in rows))
+
+    def test_doors_skips_galicia_fence_without_z_at(self):
+        """No z_at → no street fence (would float on house gmin over a road cut)."""
+        ring = rectangle(10., 8., 22., 18.)
+        spec = bld.Spec(ring=ring, floors=2, floor_h=3., height=6., roof="flat",
+                        roof_mat=bld.ROOF_FLAT, facade=bld.STUCCO, band=None, shop=False,
+                        plain=False, seed=0.11, min_h=0., wall=None, door=None, windows=True,
+                        steeple=False, porch=False, cls="house", deck=False)
+        road = (np.array([(-50.0, 0.0), (200.0, 0.0)]), 4.0, "residential", False)
+        rows = bld.doors([(spec, 100.0, 101.0)], [road], 0.0, 0.0,
+                         infer_fences=False, galicia_fences=True)
+        self.assertFalse(any(str(r[0]).startswith("fr_fence_gl_") for r in rows))
+        self.assertFalse(any(r[0] == fences.G_HEDGE for r in rows))
         self.assertTrue(any(r[0] == "door" for r in rows))
 
     def test_chain_adds_hedge_behind(self):
@@ -307,12 +322,34 @@ class OrthoFenceDetectTest(unittest.TestCase):
         with patch("buildings._hash01", side_effect=lambda seed, *rest: (
                 0.99 if rest and rest[0] == "es-fence" else 0.1)):
             none_rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
-                                  infer_fences=False, galicia_fences=True, photo=None)
+                                  infer_fences=False, galicia_fences=True, photo=None,
+                                  z_at=lambda x, y: 40.0)
             self.assertFalse(any(str(r[0]).startswith("fr_fence_gl_") for r in none_rows))
             yes_rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
                                  infer_fences=False, galicia_fences=True,
-                                 photo=self._photo(with_fence=True, fence_y=fence_y))
+                                 photo=self._photo(with_fence=True, fence_y=fence_y),
+                                 z_at=lambda x, y: 40.0)
             self.assertTrue(any(str(r[0]).startswith("fr_fence_gl_") for r in yes_rows))
+
+    def test_zat_failure_skips_panel_not_gmin(self):
+        """If drawn_ground fails at a panel, omit it — never stamp house gmin."""
+        a, d = np.array([10.0, 8.0]), np.array([1.0, 0.0])
+        spec = SimpleNamespace(seed=0.3)
+        A, D, L2, half = np.array([-50.0, 0.0]), np.array([250.0, 0.0]), 250.0 ** 2, 4.0
+        house_gmin = 100.0
+
+        def z_at(x, y):
+            if float(x) > 12.0:
+                raise RuntimeError("dem hole")
+            return 10.0 + 0.5 * float(x)
+
+        with patch("fences.galicia_cierre", return_value="gl_block"):
+            rows = bld._galicia_front_fence(
+                spec, a, d, 12.0, 0.5, A, D, L2, half, house_gmin, False, None, z_at=z_at)
+        self.assertTrue(rows)
+        for r in rows:
+            self.assertNotAlmostEqual(r[3], house_gmin, places=1)
+            self.assertLess(r[1], 12.0 + 0.01)
 
     def test_tight_setback_still_gets_a_cierre(self):
         # House wall only ~3.5 m past the painted edge — common in Firmistáns.
@@ -426,6 +463,22 @@ class GaliciaPerimeterTest(unittest.TestCase):
             self.assertEqual(gp.rows([(spec, 40.0, 41.0)], [road], 0.0, 0.0, photo, 40.0), [])
         finally:
             gp.ON = prev
+
+    def test_rows_skip_without_callable_z_at(self):
+        """Constant / missing z_at must not place panels at house gmin."""
+        import galicia_perimeter as gp
+        photo = self._ring_photo(with_fence=True)
+        house = rectangle(14., 14., 26., 26.)
+        spec = bld.Spec(ring=house, floors=1, floor_h=3., height=3.,
+                        roof="flat", roof_mat=bld.ROOF_FLAT, facade=bld.STUCCO, band=None,
+                        shop=False, plain=False, seed=0.3, min_h=0., wall=None, door=None,
+                        windows=True, steeple=False, porch=False, cls="house", deck=False)
+        road = (np.array([[0.0, 2.0], [40.0, 2.0]]), 3.0, "residential", False)
+        with patch("fences._site_fence_covers", return_value=False):
+            self.assertEqual(
+                gp.rows([(spec, 100.0, 101.0)], [road], 0.0, 0.0, photo, None, frame=FRAME), [])
+            self.assertEqual(
+                gp.rows([(spec, 100.0, 101.0)], [road], 0.0, 0.0, photo, 100.0, frame=FRAME), [])
 
 
 if __name__ == "__main__":
