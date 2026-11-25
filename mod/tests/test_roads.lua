@@ -365,11 +365,13 @@ do
   T.check(roads.urgentWalk(q) == 3, 'urgent: the deck ahead within reach (not beside first, not behind)')
   T.check(roads.urgentWalk({ { key = '2:2_0', what = 'walkcol' } }) == nil, 'urgent: decks and tunnels only')
   -- the drawn surfaces after the colliders of their distance (RENDER_AFTER_M; nil: after every collider, as before),
-  -- or by the same distance with SURFACE_FIRST
+  -- or by the same distance with SURFACE_FIRST (+ SURFACE_BIAS: walk/walkcol before bldcol at the same tile)
+  roads.SURFACE_FIRST = false
   q = { { key = '2:2_0', what = 'bldcol' }, { key = '2:2_0', what = 'walk', renderOnly = true } }
   T.check(q[roads.nextWalk(q)].what == 'bldcol', 'render-only sidewalks after the colliders')
-  q = { { key = '2:0_2', what = 'bldcol' }, { key = '2:2_0', what = 'walk', renderOnly = true } }
   roads.SURFACE_FIRST = true
+  T.check(q[roads.nextWalk(q)].what == 'walk', 'SURFACE_FIRST + bias: sidewalk before building collider at same tile')
+  q = { { key = '2:0_2', what = 'bldcol' }, { key = '2:2_0', what = 'walk', renderOnly = true } }
   T.check(q[roads.nextWalk(q)].what == 'walk', 'SURFACE_FIRST: the sidewalk ahead before a collider beside')
   q[2].what = 'bld'
   T.check(q[roads.nextWalk(q)].what == 'bld', 'a drawn building ahead before a collider left behind (RENDER_AFTER_M)')
@@ -379,8 +381,19 @@ do
   roads.RENDER_AFTER_M = after
   q = { { key = '2:2_0', what = 'bld', renderOnly = true }, { key = '2:2_0', what = 'bldcol' } }
   T.check(q[roads.nextWalk(q)].what == 'bldcol', 'SURFACE_FIRST: drawn buildings still after the colliders')
+  q = { { key = '2:2_0', what = 'walkcol' }, { key = '2:2_0', what = 'bldcol' } }
+  T.check(q[roads.nextWalk(q)].what == 'walkcol', 'bias: sidewalk collider before building collider at same tile')
+  q = { { key = '2:2_0', what = 'mileposts', renderOnly = true }, { key = '2:2_0', what = 'bld', renderOnly = true } }
+  T.check(q[roads.nextWalk(q)].what == 'mileposts', 'signs before drawn buildings at same tile (no RENDER_AFTER)')
+  q = { { key = '2:2_0', what = 'road' }, { key = '2:2_0', what = 'speeds', renderOnly = true } }
+  T.check(q[roads.nextWalk(q)].what == 'road', 'asphalt before signs at same tile')
   local _, _, nearest = roads.nextWalk({ { key = '2:0_2', what = 'bldcol' }, { key = '2:2_0', what = 'bld', renderOnly = true } })
   T.check(nearest and math.abs(nearest - 340) < 1e-6, 'nearest: the way ahead before the render penalty, the tile behind left out')
+  T.check(roads.URGENT_SURFACE_MIN_M >= 200 and roads.DUE_MIN_M >= 300, 'near-first surface reach widened')
+  T.check(roads.SURFACE_READY_M >= 200 and type(roads.surfaceReadyAround) == 'function'
+    and type(roads.isDriveReady) == 'function', 'drive-corridor hard gate present')
+  roads.resetDriveReady()
+  T.check(not roads.isDriveReady(), 'drive ready sticky cleared')
   roads.SURFACE_FIRST = false
   function car:getVelocity() return vec3(0, 0, 0) end
   roads.update(gov, 2)

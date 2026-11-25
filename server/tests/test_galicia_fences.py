@@ -162,6 +162,24 @@ class GaliciaFrontFenceViaDoorsTest(unittest.TestCase):
         min_y = 4.0 + bld.GALICIA_ROAD_CLEAR_M - 0.05
         self.assertTrue(all(r[2] >= min_y for r in fence))
 
+    def test_panels_sample_ground_z_not_house_gmin(self):
+        """Road-cut slopes: each panel/hedge uses z_at at its own XY, not the house pad (Firmistáns float)."""
+        a, d = np.array([10.0, 8.0]), np.array([1.0, 0.0])
+        spec = SimpleNamespace(seed=0.3)
+        A, D, L2, half = np.array([-50.0, 0.0]), np.array([250.0, 0.0]), 250.0 ** 2, 4.0
+        house_gmin = 100.0
+
+        def z_at(x, y):
+            return 10.0 + 0.5 * float(x)   # sloping verge well below the pad
+
+        with patch("fences.galicia_cierre", return_value="gl_chain"):
+            rows = bld._galicia_front_fence(
+                spec, a, d, 12.0, 0.5, A, D, L2, half, house_gmin, False, None, z_at=z_at)
+        self.assertTrue(rows)
+        for r in rows:
+            self.assertNotAlmostEqual(r[3], house_gmin, places=1)
+            self.assertAlmostEqual(r[3], 10.0 + 0.5 * r[1], places=1)
+
     def test_doors_places_galicia_fence_without_eu_details(self):
         ring = rectangle(10., 8., 22., 18.)
         spec = bld.Spec(ring=ring, floors=2, floor_h=3., height=6., roof="flat",

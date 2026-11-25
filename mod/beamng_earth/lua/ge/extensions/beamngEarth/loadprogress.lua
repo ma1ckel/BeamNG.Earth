@@ -16,6 +16,10 @@ M.SEP = '  ·  '
 
 -- The parts in the order shown: key in the progress / the caller's info, the label.
 M.PARTS = { { 'ground', 'ground' }, { 'roads', 'roads & buildings' }, { 'trees', 'trees' }, { 'far', 'distant land' } }
+-- Percent weight per part (2026-11-25): equal layers, not per-tile. Far tiles outnumber road tiles ~15:1, so a
+-- tile sum jumped from ~2% to ~60% when the cached distant land restored while roads were still 4/39. Roads a
+-- little heavier: what you drive on matters more for "how done is this place".
+M.WEIGHTS = { ground = 1, roads = 1.5, trees = 1, far = 1 }
 
 local load = nil        -- { since, quietSince }
 
@@ -72,20 +76,30 @@ function M.line(now, info)
     return info.groundLine or 'Loading the ground'
   end
   local prog, pend = info.progress or {}, info.pending or {}
-  local parts, sumD, sumN, busy = {}, 0, 0, false
-  if not pair(prog.ground) then sumD, sumN = 1, 1 end   -- (no ground count from the server: the car is on it)
+  local parts, sumW, sumWF, busy = {}, 0, 0, false
+  -- No ground count from the server: the car is on it — count as a finished ground part.
+  if not pair(prog.ground) then
+    local w = M.WEIGHTS.ground or 1
+    sumW, sumWF = sumW + w, sumWF + w
+  end
   for _, p in ipairs(M.PARTS) do
-    local d, n = pair(prog[p[1]])
-    local waiting = (tonumber(pend[p[1]]) or 0) > 0
+    local key, label = p[1], p[2]
+    local d, n = pair(prog[key])
+    local waiting = (tonumber(pend[key]) or 0) > 0
+    local w = M.WEIGHTS[key] or 1
     if d then
-      sumD, sumN = sumD + d, sumN + n
+      -- Layer fraction (done/wanted). Still placing on the client: not complete for this layer.
+      local frac = d / n
+      if waiting then frac = math.min(frac, n > 1 and ((n - 1) / n) or 0.99) end
+      sumW, sumWF = sumW + w, sumWF + w * frac
       if d < n or waiting then
         busy = true
-        parts[#parts + 1] = n == 1 and p[2] or string.format('%s %d/%d', p[2], d, n)   -- (the ground: one, no counts)
+        parts[#parts + 1] = n == 1 and label or string.format('%s %d/%d', label, d, n)
       end
     elseif waiting then
       busy = true
-      parts[#parts + 1] = p[2]
+      parts[#parts + 1] = label
+      sumW = sumW + w   -- known work, unknown server count: 0% for this layer
     end
   end
   if not info.progress then busy = true end           -- (no counts from the server yet)
@@ -98,7 +112,8 @@ function M.line(now, info)
   load.quietSince = nil
   local dl = M.downloadText(prog.net)
   if dl then table.insert(parts, 1, dl) end      -- (first, the user, 2026-11-04; it does not keep a load on by itself)
-  local pct = math.min(99, math.floor(100 * sumD / sumN))
+  local pct = 0
+  if sumW > 0 then pct = math.min(99, math.floor(100 * sumWF / sumW + 1e-9)) end
   local head = string.format('Loading %d%%', pct)
   if #parts == 0 then return head end
   return head .. '  |  ' .. table.concat(parts, M.SEP)

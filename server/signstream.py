@@ -29,7 +29,8 @@ import staging
 
 log = logging.getLogger('earthd.signs')
 KINDS = ('exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn')
-WORKERS = 1                     # sign tiles in flight per connection (Tracker): a road tile waits behind one at most
+WORKERS = int(os.environ.get("BNE_SIGN_WORKERS", "2"))  # was 1: near signs waited behind one serial build (2026-11-25)
+
 WORLD = os.environ.get("BNE_SIGNS_WORLD") == "1"
 
 

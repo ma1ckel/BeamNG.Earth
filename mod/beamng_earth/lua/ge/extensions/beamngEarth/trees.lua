@@ -99,7 +99,8 @@ M.LOADING_FRAME_MS = 12.0
 -- the camera): a warm 110 mph Manhattan drive had trees, lamps and furniture within 50 m of the car still waiting in
 -- pending passes (keep-up measure 2026-11-13, tools/keepup.py)
 M.NEAR_URGENT_MS = 8
-M.NEAR_URGENT_M = 150
+M.NEAR_URGENT_M = 250      -- near-first: urgent tree pass covers the 150-300 m ring after roads/sidewalks
+
 local CHECK_ROWS = 256
 -- Registering a new Forest costs ~9 ms (in-game 2026-10-26: 8-10 ms each, named or not, whatever its data file), and
 -- the tiles that came at once made several in one frame: FORESTS_PER_FRAME at most, and POOL_SPARE kept ready in the

@@ -6,15 +6,16 @@ L.start(10)
 T.check(L.line(10, { placed = false }) == 'Loading the ground', 'from the teleport request: the ground first')
 local prog = { roads = { 34, 52 }, trees = { 10, 40 }, far = { 120, 405 } }
 local line = L.line(15, { placed = true, progress = prog, pending = {} })
-T.check(line == 'Loading 33%  |  roads & buildings 34/52  ·  trees 10/40  ·  distant land 120/405',
-  'each part done / wanted, the share over all of them (ground + parts): ' .. tostring(line))
+-- Weighted mean of layers (ground 1, roads 1.5, trees 1, far 1), not tile sum: was 33% when far dominated.
+T.check(line == 'Loading 56%  |  roads & buildings 34/52  ·  trees 10/40  ·  distant land 120/405',
+  'each part done / wanted, weighted by layer: ' .. tostring(line))
 line = L.line(16, { placed = true, progress = { roads = { 52, 52 }, trees = { 40, 40 }, far = { 400, 405 } },
   pending = { roads = 3 } })
 T.check(line:find('roads & buildings 52/52', 1, true) and line:find('distant land 400/405', 1, true)
   and not line:find('trees', 1, true), 'a part whose tiles are all in but still being placed stays; a finished one goes')
 local withGround = L.line(17, { placed = true, progress = { ground = { 0, 1 }, roads = { 52, 52 }, trees = { 40, 40 },
   far = { 405, 405 } }, pending = {} })
-T.check(withGround == 'Loading 99%  |  ground', 'the ground still to be replaced (graded block, full photo): listed '
+T.check(withGround == 'Loading 77%  |  ground', 'the ground still to be replaced (graded block, full photo): listed '
   .. tostring(withGround))
 local done = { ground = { 1, 1 }, roads = { 52, 52 }, trees = { 40, 40 }, far = { 405, 405 } }
 T.check(L.line(20, { placed = true, progress = done, pending = {} }) == 'Loading 100%', 'all in: 100 %')
@@ -29,6 +30,13 @@ T.check(L.line(30 + L.MAX_S + 1, { placed = false }) == nil and not L.active(), 
 L.start(1000)
 T.check(L.line(1001, { placed = true, progress = { roads = { 0, 0 }, trees = { 0, 0 }, far = { 9, 9 } }, pending = {} })
   == 'Loading 100%', 'parts with nothing wanted (trees off) count as done')
+-- Cached far restored while roads barely started: tile-sum was ~63%; layer weights keep roads visible in %.
+L.start(1100)
+line = L.line(1101, { placed = true, progress = { roads = { 4, 39 }, far = { 411, 619 } }, pending = {} })
+local pct = tonumber(line and line:match('Loading (%d+)%%'))
+T.check(pct and pct >= 35 and pct <= 55, 'far restore does not dominate %% (got ' .. tostring(pct) .. '): ' .. tostring(line))
+T.check(line:find('roads & buildings 4/39', 1, true) and line:find('distant land 411/619', 1, true),
+  'both parts still listed')
 L.reset()
 T.check(not L.active(), 'reset')
 

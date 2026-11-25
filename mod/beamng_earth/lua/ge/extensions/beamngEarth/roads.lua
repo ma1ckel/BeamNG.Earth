@@ -110,9 +110,9 @@ M.DRIVE_FIRST_M = 400
 M.NEAR_FIRST_M = 400
 -- ... and one the car reaches within URGENT_S (150 m at least) is made at once, whatever the governor's budget (its cost
 -- still charged: what follows waits), one every URGENT_EVERY_FRAMES at most: at ~20 ms an import on a Steam Deck, the
--- 2-4 ms budget let ~3 a second through, fewer than a city's tiles bring at 80 mph
-M.URGENT_EVERY_FRAMES = 3
+-- 2-4 ms budget let ~3 a second through, fewer than a city's tiles bring at 80 mph (value set with URGENT_SURFACES below)
 -- The road import queue on a Steam Deck (2026-11-14, 45 mph drives in Fells Point and Des Moines: the road surface
+
 -- missing under the car in 23 % of checks with its tile's data in, parts drawn a median 4.3 s (p90 13.8 s) after their
 -- data, the queue at 37-106; ~1.2 meshes a second made, waiting on the governor's bucket in 98 % of the frames they
 -- waited, while the whole drive's road meshes cost ~3 s of Lua):
@@ -131,20 +131,44 @@ M.URGENT_EVERY_FRAMES = 3
 M.KIND_SPLIT = true
 M.WALK_KIND = { road = 'roadSurf', walk = 'roadSurf', walkcol = 'roadCol', bldcol = 'roadCol', railcol = 'roadCol',
   railcol2 = 'roadCol', railcol3 = 'roadCol', buscol = 'roadCol', barrier = 'roadCol', deck = 'roadDrive',
-  tunnel = 'roadDrive' }
+  tunnel = 'roadDrive',
+  -- highway / mile / speed signs: same budget as asphalt (not roadWalk with buildings), 2026-11-25 near-first
+  exits = 'roadSurf', mileposts = 'roadSurf', merges = 'roadSurf', speeds = 'roadSurf',
+  dirs = 'roadSurf', rsigns = 'roadSurf', autobahn = 'roadSurf', signs = 'roadSurf' }
 M.DUE = true
 M.DUE_S = 10
-M.DUE_MIN_M = 150
+M.DUE_MIN_M = 300          -- corridor that raises the governor target / reserves vs far (was 150)
 M.ORDER_MS = 5
 M.RENDER_AFTER_M = 200
 M.URGENT_SURFACES = true
-M.URGENT_SURFACE_S = 4
-M.URGENT_SURFACE_MIN_M = 40
+-- Under-car asphalt was still grey while far field and trees looked done: urgent reach was only ~40-80 m and signs
+-- were renderOnly +200 m. Widen to ~200-400 m; signs follow road/walk in the same urgent pick (2026-11-25).
+M.URGENT_SURFACE_S = 10
+M.URGENT_SURFACE_MIN_M = 200
+M.URGENT_EVERY_FRAMES = 2  -- was 3: force under-car surfaces more often while the queue is deep
+M.SIGN_BIAS_M = 50         -- signs after asphalt/sidewalks, before buildings (nextWalk)
+-- Hard drive-corridor gate (2026-11-25): vegetation, far buildings and AI traffic wait until skins + asphalt/signs
+-- within SURFACE_READY_M of the car are placed. Soft FAR_SHARE / urgent reach was not enough (ROADS_IN_GROUND has no
+-- road mesh in walkQ, so #walkQ==0 let km-away buildings create while the painted carriageway was still missing).
+M.SURFACE_READY_M = 200
+M.DRIVE_READY_MAX_S = 45    -- never deadlock: after this since the last sticky reset, treat as ready
 -- The governor kind of a walkQ mesh (KIND_SPLIT above), and the far geotiles' parts'.
 function M.walkKind(what)
   if not M.KIND_SPLIT then return 'roadWalk' end
   return M.WALK_KIND[what] or 'roadWalk'
 end
+local isSignWhat = {}
+for _, w in ipairs(M.SIGN_WHATS) do isSignWhat[w] = true end
+isSignWhat.signs = true
+function M.isSignWhat(what) return isSignWhat[what] == true end
+local driveReadySticky, driveReadySince = false, nil
+function M.resetDriveReady()
+  driveReadySticky, driveReadySince = false, nil
+  M.driveReady = false
+end
+function M.isDriveReady() return M.driveReady == true or driveReadySticky == true end
+M.basePaintOk = true        -- core: false while painted block_base is deferred
+M.driveReady = false
 local function farKind() return M.KIND_SPLIT and 'roadFar' or 'roadWalk' end
 -- The distance (m) within which a queued mesh is due at speed v (m/s).
 function M.dueReach(v)
@@ -519,6 +543,7 @@ end
 local function switchAnchor(aid)
   if aid == anchorId then return end
   anchorId = aid
+  M.resetDriveReady()
   speedtraps.resetMotion()
   for key, t in pairs(tiles) do
     if t.anchor ~= aid and not t.ghost and not t.geo then dropTile(key) end   -- (geotiles: M.replace)
@@ -2096,7 +2121,10 @@ local function updateFar(gov)
     farCursor = key
     key, f = next(far, key)
   end
-  while #farQ > 0 and #walkQ == 0 and gov:try(farKind(), 'mid') do
+  -- Far building meshes wait for the drive corridor (asphalt/signs under the car), not only an empty walkQ:
+  -- with ROADS_IN_GROUND there is often no road mesh, so walkQ emptied while km-away buildings still created.
+  while #farQ > 0 and #walkQ == 0 and (M.driveReady or driveReadySticky) and gov:try(farKind(), 'mid') do
+
     local key = table.remove(farQ, 1)
     local gk, sub = key:match('^(.-)#(.*)$')
     local f = far[gk or key]
@@ -2487,8 +2515,19 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
     end
   end
   step('walks')
+  -- Drive corridor before km-away buildings: surfaceReadyAround (skins + asphalt/signs under the car).
+  -- core sets M.basePaintOk=false while the painted terrain photo is still deferred (block_base).
+  do
+    local px = player and player.x
+    local py = player and player.y
+    local baseOk = M.basePaintOk ~= false
+    M.driveReady = px and py and currentAnchor
+        and M.surfaceReadyAround(currentAnchor, px, py, M.SURFACE_READY_M, baseOk) or false
+  end
   updateFar(gov)                -- far buildings: only with the near meshes all made (they share the budget)
   step('far')
+
+
   if swapQuiet then
     swapQuiet.frames = swapQuiet.frames - 1
     if swapQuiet.frames <= 0 and swapQuiet.since() >= M.SWAP_QUIET_MS then swapQuiet = nil end
@@ -2682,6 +2721,10 @@ function M.reloadLog() return reloadLog end
 -- by the same distance, not after every one of them (a building's collision mesh 600 m ahead came before the sidewalk
 -- the car was about to reach: keep-up measure 2026-11-13, tools/keepup.py). false: as before.
 M.SURFACE_FIRST = true
+-- Near-first import bias (2026-11-25): road / walk / walkcol count this much nearer than the same distance's other
+-- meshes; bldcol a smaller step so the order inside a tile is surfaces → building colliders → drawn buildings → rest.
+M.SURFACE_BIAS_M = 100
+M.BLDCOL_BIAS_M = 40
 -- Also returns the key, and the queue's nearest mesh (m: its key before RENDER_AFTER_M, nil for those left behind; the
 -- DUE test).
 function M.nextWalk(q)
@@ -2710,10 +2753,19 @@ function M.nextWalk(q)
       end
     end
     if not behind and (not nearest or k < nearest) then nearest = k end
-    if (e.renderOnly or e.what == 'wire') and not (M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')) then
+    local surfaceLike = e.what == 'road' or e.what == 'walk' or isSignWhat[e.what]
+    if (e.renderOnly or e.what == 'wire') and not (M.SURFACE_FIRST and surfaceLike) then
       k = k + (M.RENDER_AFTER_M or 1e6)
     end
     if e.what == 'deck' or e.what == 'tunnel' then k = math.max(0, k - M.DRIVE_FIRST_M) end
+    -- asphalt / sidewalks → signs → building colliders → drawn buildings (RENDER_AFTER_M)
+    if e.what == 'road' or e.what == 'walk' or e.what == 'walkcol' then
+      k = math.max(0, k - (M.SURFACE_BIAS_M or 0))
+    elseif isSignWhat[e.what] then
+      k = math.max(0, k - (M.SIGN_BIAS_M or 0))
+    elseif e.what == 'bldcol' then
+      k = math.max(0, k - (M.BLDCOL_BIAS_M or 0))
+    end
     if k < bestKey then best, bestKey = i, k end
   end
   return best, bestKey, nearest
@@ -2733,8 +2785,10 @@ local function surfaceKeys(p, dir, v)
   add(p.x, p.y)
   if dir then
     local d = math.max(M.URGENT_SURFACE_MIN_M, (v or 0) * M.URGENT_SURFACE_S)
-    add(p.x + dir.x * d * 0.5, p.y + dir.y * d * 0.5)
-    add(p.x + dir.x * d, p.y + dir.y * d)
+    -- denser samples over the longer reach so mid tiles on the path are not skipped
+    for _, f in ipairs({ 0.25, 0.5, 0.75, 1.0 }) do
+      add(p.x + dir.x * d * f, p.y + dir.y * d * f)
+    end
   end
   return keys
 end
@@ -2774,12 +2828,14 @@ function M.urgentWalk(q, quiet)
   if best or not M.URGENT_SURFACES or quiet then return best, false end
   local keys = nil
   for i, e in ipairs(q) do
-    if (e.what == 'road' or e.what == 'walk') and e.stage == nil then
+    local sign = isSignWhat[e.what]
+    if (e.what == 'road' or e.what == 'walk' or sign) and e.stage == nil then
       keys = keys or surfaceKeys(p, dir, lastSpeed)
       local t = keys[e.key] and tiles[e.key]
       if t and t.cx and not t.ghost and (not e.tile or e.tile == t) then
         local dx, dy = t.cx - p.x, t.cy - p.y
-        local d = math.sqrt(dx * dx + dy * dy) + (e.what == 'road' and 0 or 1e4)
+        -- road first, then walk, then signs on the same urgent tiles
+        local d = math.sqrt(dx * dx + dy * dy) + (e.what == 'road' and 0 or e.what == 'walk' and 1e4 or 2e4)
         if d < bd then best, bd = i, d end
       end
     end
@@ -2932,6 +2988,57 @@ function M.swapQuiet() return swapQuiet ~= nil end
 -- core's drop hold on / off: while it holds, colliders around the frozen car are made (not held for it) and rebuilt
 -- at once, so the hold can wait for them (M.readyAround) and set the car on top.
 function M.setHold(on) holdActive = on and true or false end
+
+-- Is the drive corridor ready for scenery (trees / far buildings / AI): road skins within r of (x, y) are this
+-- anchor's and made, asphalt mesh made when the skin has one, no pending road/walk/sign imports for those tiles.
+-- Sticky once true until switchAnchor. baseOk false (painted terrain photo still deferred) keeps it false.
+function M.surfaceReadyAround(aid, x, y, r, baseOk)
+  if not M.enabled then return true end
+  if driveReadySticky then return true end
+  if driveReadySince == nil then driveReadySince = now() end
+  if (now() - driveReadySince) >= (M.DRIVE_READY_MAX_S or 45) * 1000 then
+    driveReadySticky = true
+    return true
+  end
+  if baseOk == false then return false end
+  if not aid or x == nil or y == nil then return false end
+  if anchorId ~= aid then return false end
+  r = r or M.SURFACE_READY_M
+  local nearKeys = {}
+  local function markKey(key) nearKeys[key] = true end
+  if M.geo then
+    for _, k in ipairs(M.geoKeysNear(x, y, r)) do markKey(geoKey(k)) end
+  else
+    local n = M.TILE_M
+    for gx = math.floor((x - r) / n), math.floor((x + r) / n) do
+      for gy = math.floor((y - r) / n), math.floor((y + r) / n) do
+        markKey(tileKey(aid, gx .. '_' .. gy))
+      end
+    end
+  end
+  local function pendingSurface(q)
+    return nearKeys[q.key] and (q.what == 'road' or q.what == 'walk' or q.what == 'walkcol' or isSignWhat[q.what])
+  end
+  for _, q in ipairs(walkQ) do if pendingSurface(q) then return false end end
+  for _, q in ipairs(parked) do if pendingSurface(q) then return false end end
+  for _, q in ipairs(createQ) do if nearKeys[q.key] then return false end end
+  local any = false
+  for key in pairs(nearKeys) do
+    local t = tiles[key]
+    if not t or t.ghost then return false end
+    any = true
+    if M.geo then
+      if not t.skin or t.skin.anchor ~= aid then return false end
+      if (t.skin.pending or 0) > 0 then return false end
+      if t.skin.road and not t.road then return false end
+    elseif t.queued and t.queued > 0 then
+      return false
+    end
+  end
+  if not any then return false end
+  driveReadySticky = true
+  return true
+end
 
 -- Are the road tiles of anchor aid within r of (x, y) all in, their colliders (decks, tunnels, sidewalks, buildings)
 -- made and solid (made before the last collision rebuild)? Only what collides counts: the drawn road surface, building

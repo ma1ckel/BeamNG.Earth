@@ -1375,6 +1375,12 @@ TILE_ROWS_MAX = 6000        # items a tile sends at most, the lowest ranks: the 
 SEND_M = 1280.0             # tiles this close to the player (Euclidean, to the square's nearest point) are sent
 DROP_M = 1536.0             # ... and dropped beyond this
 BUILD_PER_POSE = 8
+# Near-first gate (earthd Connection._veg_near_gate): while nearby road tiles are incomplete, only vegetation within
+# VEG_NEAR_GATE_M is built, at most VEG_GATE_PER_POSE at a time. 0 disables. Roads within VEG_GATE_ROADS_M must be
+# done before the full SEND_M ring opens again.
+VEG_NEAR_GATE_M = float(os.environ.get("BNE_VEG_NEAR_GATE_M", "300"))
+VEG_GATE_PER_POSE = 4
+VEG_GATE_ROADS_M = float(os.environ.get("BNE_VEG_GATE_ROADS_M", "400"))
 TRACK_MOVE_M = 8.0          # a geotile tracker passes again once the car, camera or a focus moved this much ...
 TRACK_MAX_S = 2.0           # ... or this long after its last pass, or something it sent, built or redoes changed
 

@@ -12387,9 +12387,13 @@ class Tracker:
 
     def progress(self, near_m=None):
         """(done, wanted) of the road tiles round the car at the last pose: done = sent to the mod, empty, or failed
-        and waiting for its retry (nothing more comes for it now). (0, 0) before a pose. (near_m: as GeoTracker's;
-        these tiles carry no distances, all count.)"""
+        and waiting for its retry (nothing more comes for it now). (0, 0) before a pose. near_m: only those within it
+        of the car (tile_distance; focus from the last on_pose) — near-first gates in earthd."""
         car = getattr(self, "car", ())
+        if near_m is not None and car:
+            fx, fy = getattr(self, "focus", (None, None))
+            if fx is not None:
+                car = [k for k in car if tile_distance(k[0], k[1], fx, fy) <= near_m]
         done = sum(1 for k in car if k in self.sent or k in self.empty or k in self.retry)
         return done, len(car)
 
@@ -12414,6 +12418,7 @@ class Tracker:
         fast = math.hypot(vx, vy) >= FAST_MS
         car = wanted_tiles(x, y, vx, vy)
         self.car = car                      # (progress: the loading line's road tiles)
+        self.focus = (float(x), float(y))   # (progress(near_m): distance from the car)
         seen = set(tiles_near(*view, SEND_M)) - car if view else set()
         others = set()
         for f in foci:

@@ -3304,7 +3304,11 @@ class Server:
             props.extend(buildingsmod.doors(
                 items, lines, x0, y0, drives,
                 infer_fences=(frontage_country != "FR") and not galicia,
-                galicia_fences=galicia, frame=anchor.frame, photo=galicia_photo))
+                galicia_fences=galicia, frame=anchor.frame, photo=galicia_photo,
+                z_at=lambda x, y: roadmeshmod.drawn_ground(
+                    anchor.frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)],
+                    self.anchor_q(anchor))))
+
             if galicia and galicia_photo is not None:
                 try:
                     import galicia_perimeter
@@ -7649,6 +7653,7 @@ class Connection:
         # (its far tiles, road / tree / building tiles, prefetch) until it commits or fails (2026-10-16: the anchor's
         # first block waited 30 s for the CPU after a level load, 3.6 s alone)
         self.teleport_pending = False
+        self._drive_ready = False       # sticky roads_near_ready (veg/bldfar/traffic hard hold until near roads)
         self.sessions = set()           # hello / pose `sessions`: earlier runs' folders the mod still uses
         self.groups = []                # [(adds, removes)] still to emit
         # their swap deltas, computed off the event loop: (adds, removes) as tuples -> Future of (dIn, dOut)
@@ -9937,8 +9942,10 @@ class Connection:
                     self.boost_t0 = time.monotonic()
                     self.s.load_boost(True, "teleport")
                     self.anchor_at = time.monotonic()   # (a new place's first far field: far_first_pending)
+                    self.reset_drive_ready()            # hold veg/bldfar/traffic until near roads again
         else:
             self.anchor_at = time.monotonic()           # (the session's first place: far_first_pending)
+            self.reset_drive_ready()
             self.shown = {k: bb for k, bb in self.shown.items() if k[0] in self.s.anchors}
             # No previous frame to map the player from (first anchor, or a resync after a server
             # restart, whose terrain is around the player): start at the anchor's first terrain.
@@ -10127,6 +10134,45 @@ class Connection:
     def far_loading(self):
         """Is the far field round the active anchor still being built or sent (far_done not owed yet)?"""
         return bool(self.dirty or self.inflight)
+
+    def roads_near_ready(self, near_m=None):
+        """Near-first gates: True once every road tile within near_m of the car (last pose) is sent/empty/retrying.
+        Sticky until the next teleport/anchor change (reset_drive_ready): while driving, new tiles keep entering the
+        ring so a non-sticky check would never open veg/bldfar/traffic. want==0: not ready. near_m defaults to
+        vegetation.VEG_GATE_ROADS_M (400 m)."""
+        if getattr(self, "_drive_ready", False):
+            return True
+        if self.s.mapdata is None:
+            self._drive_ready = True
+            return True
+        m = vegetationmod.VEG_GATE_ROADS_M if near_m is None else near_m
+        done, want = self.roads.progress(near_m=m)
+        if want > 0 and done >= want:
+            self._drive_ready = True
+            return True
+        return False
+
+    def reset_drive_ready(self):
+        """Clear the sticky roads_near_ready latch (new teleport / active anchor)."""
+        self._drive_ready = False
+
+    def _tracker_send_cap(self, tr, cap_m, per_pose=None):
+        """Temporarily shrink a tracker's send_m (and optional per_pose) for one on_pose; restores after.
+        Returns a context manager."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def _cap():
+            old_send, old_per = tr.send_m, tr.per_pose
+            if cap_m is not None and cap_m > 0:
+                tr.send_m = min(tr.send_m, float(cap_m))
+            if per_pose is not None:
+                tr.per_pose = min(tr.per_pose, int(per_pose))
+            try:
+                yield
+            finally:
+                tr.send_m, tr.per_pose = old_send, old_per
+        return _cap()
 
     def on_pose(self, msg):
         self.slots_gone(msg.get("slotsGone"))
@@ -10328,17 +10374,21 @@ class Connection:
             if anchor is not None:
                 self.turbines.on_pose(self, aid, *self.focus, asyncio.get_running_loop(), self.s.build_turbines_geo,
                                       view=self.view_at, frame=anchor.frame)
+        # Hard hold (2026-11-25): no veg / far buildings / traffic until nearby road tiles+skins are sent.
+        # Soft radius caps still let km-away buildings and trees race asphalt under the car.
+        drive_ok = self.roads_near_ready()
         if self.s.veg is not None and aid == self.active and detail:
             anchor = self.s.anchors.get(aid)
             if anchor is not None:                            # a teleport's cells built at once, ahead
                 la, lo, _ = anchor.frame.enu_to_geodetic(*self.focus, 0.0)
                 self.s.veg.warm_around(float(la), float(lo))
-            self.veg.on_pose(self, aid, *self.focus, asyncio.get_running_loop(),
-                             self.build_veg_geo if self.veg.geo else self.build_veg_tile,
-                             view=self.view_at, foci=[f for f in self.foci if f[3]],
-                             frame=anchor.frame if anchor is not None else None, tree=tree)
+            if drive_ok or vegetationmod.VEG_NEAR_GATE_M <= 0:
+                self.veg.on_pose(self, aid, *self.focus, asyncio.get_running_loop(),
+                                 self.build_veg_geo if self.veg.geo else self.build_veg_tile,
+                                 view=self.view_at, foci=[f for f in self.foci if f[3]],
+                                 frame=anchor.frame if anchor is not None else None, tree=tree)
         bld_on = not (self.map_view and self.eye_clearance() > MAP_BUILDINGS_EYE_M)
-        if self.s.buildings and aid == self.active and bld_on:
+        if self.s.buildings and aid == self.active and bld_on and (drive_ok or buildingsmod.BLDFAR_NEAR_GATE_M <= 0):
             self.building_reach()
             geo = self.far_geo
             anchor = self.s.anchors.get(aid)
@@ -10371,12 +10421,13 @@ class Connection:
         if self.s.traffic and aid == self.active and not self.map_view and self.nav_may_start(aid):
             # (centred ahead of a moving car: the minimap's roads, the AI's and the GPS's graph, ran out in front at
             # speed, a graph built round where the car was when it started; the user, 2026-11-04)
+            # Graph can warm early; AI spawn is gated on the client (roads.isDriveReady).
             vx, vy = getattr(self, "vel", (0.0, 0.0))
             lead = min(NAV_LEAD_S * math.hypot(vx, vy), NAV_LEAD_MAX_M)
             sp = max(math.hypot(vx, vy), 1e-6)
             cx, cy = self.focus[0] + vx / sp * lead, self.focus[1] + vy / sp * lead
             self.nav.on_pose(self, aid, cx, cy, asyncio.get_running_loop(), self.s.build_navgraph)
-        if self.traffic_on and aid == self.active and not self.map_view and self.nav_may_start(aid):
+        if self.traffic_on and aid == self.active and not self.map_view and self.nav_may_start(aid) and drive_ok:
             self.distant_traffic.on_pose(self, aid, *self.focus, asyncio.get_running_loop(), self.s.build_traffic_geo,
                                          view=self.view_at, frame=self.s.anchors[aid].frame)
             done, want = self.distant_traffic.progress()
@@ -12002,7 +12053,11 @@ class Connection:
             # While a physics block builds in this process, one far tile at a time: they share the interpreter
             # (GIL), and three far workers made a block build 3-10x slower (landcover 1.4 s vs 0.1 s), too slow
             # to follow a car at 58 m/s (2026-10-12). The far tile finishing next refills the workers.
-            workers = HM_BUSY_TILE_WORKERS if self.s.hm_here else self.s.tile_workers
+            # Near-first: after the teleport's coarse cover (first_ramp), also one far tile at a time while nearby
+            # road tiles are still incomplete — keep CPU for roads/sidewalks; FIRST_RAMP still uses full workers.
+            roads_hold = (not self.s.hm_here and self.first_ramp is None and self.s.mapdata is not None
+                          and not self.roads_near_ready())
+            workers = HM_BUSY_TILE_WORKERS if (self.s.hm_here or roads_hold) else self.s.tile_workers
             # plus the helpers' slots (compute sharing): their tiles cost this process only the files (26 ms a
             # tile); kept to the local workers, a Steam Deck sent 2 at a time to 12 idle helper workers (2026-10-22)
             workers += self.s.remote_slots()

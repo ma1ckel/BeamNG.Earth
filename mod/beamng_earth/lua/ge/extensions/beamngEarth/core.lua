@@ -1569,8 +1569,11 @@ local function onMessage(msg)
         -- car slows: M.applyBaseLater)
         -- (only a photo replacing another: a block taken without one (the level's flat brown base, its photo not
         -- ready at speed) takes its first at once; deferred, the ground stayed brown until the car slowed down)
+        -- Near-first (2026-11-25): while the loading line is on, always apply now — deferred paint left grey asphalt
+        -- under the car while far buildings and AI already showed.
         local pl = st.player
-        if pl and (pl.speed or 0) > M.BASE_LATER_MS and terrain.base() ~= nil then
+        local loading = loadprogress.active()
+        if pl and (pl.speed or 0) > M.BASE_LATER_MS and terrain.base() ~= nil and not loading then
           M._baseLater = { anchorId = msg.anchorId, cx = msg.cx, cy = msg.cy, base = msg.base, size = tonumber(msg.baseSize) }
         else
           M._baseLater = nil
@@ -3096,12 +3099,22 @@ local function onUpdate(dtReal, dtSim)
     -- (the meshes round the car always first; the rest of the place's meshes and the far tiles share what is left
     -- while far tiles wait: governor.lua lanes, roads.lua NEAR_FIRST_M)
     gov.farWait = farfield.importWaiting()
+    -- Painted carriageway photo still deferred: roads.surfaceReadyAround must wait (grey asphalt under the car).
+    do
+      local lp = st.loadProgress
+      local groundBusy = lp and lp.anchorId == st.anchorId and type(lp.ground) == 'table'
+          and (tonumber(lp.ground[1]) or 0) < (tonumber(lp.ground[2]) or 1)
+      roads.basePaintOk = (M._baseLater == nil) and not groundBusy
+    end
     roads.update(gov, st.anchorId, st.player, M.viewAway(), st.anchor, dtSim or dtReal, dtReal)
     gasstations.update(gov)
     t = mark('roads', t)
     farfield.update(gov, (gov.w1 or dtReal * 1000) / 1000, st.cam, st.player)
     t = mark('far', t)
     sea.update(st.anchorId, st.player)
+    -- Drive corridor first (2026-11-25): no trees until asphalt/signs under the car are in — knowing where you
+    -- drive matters more than vegetation. Far terrain (farfield above) still fills the horizon in parallel.
+    local driveReady = roads.isDriveReady and roads.isDriveReady()
     -- the trees' own Lua time a frame (trees.lua FRAME_MS), more while the world loads, none in a heavy frame or the
     -- quiet frames round it (governor.lua: a heavy frame stays a lone spike). fill (every new shape at once): only the
     -- real fills - a teleport's cover, the level's start - not a stop, where the player sees each first load's frame
@@ -3109,11 +3122,13 @@ local function onUpdate(dtReal, dtSim)
     do
       local m0, r0 = trees.made, trees.removed
       -- (within what the governor's frame cap leaves, TREES_MIN_MS at least: governor.lua roomLeft)
-      local treeMs = (gov.blocked or gov:isHeavyFrame()) and 0
+      local treeMs = (gov.blocked or gov:isHeavyFrame() or not driveReady) and 0
         or (gov.loading and trees.LOADING_FRAME_MS or trees.FRAME_MS)
       if treeMs > 0 and M._cover.GOV then treeMs = math.min(treeMs, math.max(M._cover.TREES_MIN_MS, gov:roomLeft())) end
       local tt0 = hitchClock()
-      trees.update(st.anchorId, st.player, M.viewAway(), treeMs, cover or (not gov.farCap and gov.loading))
+      if treeMs > 0 then
+        trees.update(st.anchorId, st.player, M.viewAway(), treeMs, cover or (not gov.farCap and gov.loading))
+      end
       gov:noteOther(hitchClock() - tt0)
       if trees.made ~= m0 or trees.removed ~= r0 then           -- (a slow frame's context: perfsummary.lua)
         M._psum.mod.note('trees')
@@ -3140,8 +3155,10 @@ local function onUpdate(dtReal, dtSim)
       if not ok then log('E', 'beamngEarth', 'space clouds: ' .. tostring(err)) end
       ok, err = pcall(require('beamngEarth/globe').update, dtReal, st.anchor, st.anchorId, net.send)
       if not ok then log('E', 'beamngEarth', 'globe: ' .. tostring(err)) end
-      ok, err = pcall(farcars.update, dtReal)
-      if not ok then fociBroken = true; log('E', 'beamngEarth', 'far cars: ' .. tostring(err)) end
+      if driveReady then
+        ok, err = pcall(farcars.update, dtReal)
+        if not ok then fociBroken = true; log('E', 'beamngEarth', 'far cars: ' .. tostring(err)) end
+      end
       t = mark('farcars', t)
     end
     parking.update(st.anchorId, not (st.player and st.player.camera) and st.player or nil, pb, gov)  -- (no car: none parked)
@@ -3150,6 +3167,7 @@ local function onUpdate(dtReal, dtSim)
     if package.loaded['beamngEarth/keepup'] and package.loaded['beamngEarth/keepup'].on then
       pcall(package.loaded['beamngEarth/keepup'].tick, st)
     end
+    -- Graph can build; AI cars wait for driveReady (navgraph checks roads.isDriveReady before startTraffic).
     navgraph.update(st.anchorId, pb, gov)
     t = mark('navgraph', t)
     do
@@ -3165,8 +3183,10 @@ local function onUpdate(dtReal, dtSim)
     require('beamngEarth/minimaproads').update(navgraph.currentGraph())
     t = mark('minimaproads', t)
     do
-      local ok, err = pcall(M._trafficvisuals.update, dtReal, dtSim, st, pb, gov)
-      if not ok then M._trafficvisuals.reset(); log('E', 'beamngEarth', 'distant traffic: ' .. tostring(err)) end
+      if driveReady then
+        local ok, err = pcall(M._trafficvisuals.update, dtReal, dtSim, st, pb, gov)
+        if not ok then M._trafficvisuals.reset(); log('E', 'beamngEarth', 'distant traffic: ' .. tostring(err)) end
+      end
     end
     t = mark('trafficvisuals', t)
     updateSky(dtReal)

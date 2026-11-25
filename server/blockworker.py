@@ -1664,7 +1664,10 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         props.extend(buildingsmod.doors(
             items, lines, x0, y0, drives,
             infer_fences=(frontage_country != "FR") and not galicia,
-            galicia_fences=galicia, frame=frame, photo=galicia_photo))
+            galicia_fences=galicia, frame=frame, photo=galicia_photo,
+            z_at=lambda x, y: roadmeshmod.drawn_ground(
+                frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)], q)))
+
         if galicia and galicia_photo is not None:
             try:
                 import galicia_perimeter

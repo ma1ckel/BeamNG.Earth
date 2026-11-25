@@ -85,13 +85,15 @@ M.FAR_CAP_MS = 20.0
 --  * lanes: try(kind, 'near' | 'mid' | 'far'). While far tiles wait (farWait, set by core each frame) the 'mid' units
 --    (road and building meshes beyond NEAR of the car, far buildings) take at most (1 - FAR_SHARE) of what the two
 --    lanes spent lately (laneUse, decayed LANE_DECAY a frame): the meshes round the car first, then the distant land
---    and the rest of the town side by side instead of the land after every building of the place.
+--    and the rest of the town side by side instead of the land after every building of the place. FAR_SHARE 0.25
+--    (2026-11-25 near-first): mid town gets ~75% while far waits; horizon still fills in parallel, just slower.
 M.FRAME_CAP_MS = 33.0
 M.COVER_FRAME_MS = 42.0
 M.COVER_TARGET_MS = 30.0
 M.DEF_ALPHA = 0.1          -- engine share EMA gain (per frame that ran units of the kind)
 M.DEF_MAX_MS = 40.0        -- a frame's excess counted at most this (a GC or a tree commit in the same frame)
-M.FAR_SHARE = 0.5
+M.FAR_SHARE = 0.25         -- near/mid town meshes get ~75% while far tiles wait (was 0.5: horizon kept pace with mid)
+
 M.LANE_DECAY = 0.97
 M.LANE_GRACE_MS = 4.0      -- ... a mid lane this far ahead of its share still runs (a lone unit, no ping-pong)
 -- Prior cost estimates (ms) per unit kind: in-game P5/P6 (2026-10-10): a 2k-tri .cdae first load

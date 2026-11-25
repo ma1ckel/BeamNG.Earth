@@ -1364,6 +1364,10 @@ function M.update(aid, b, gov)
     if not ok then log('W', 'beamngEarth', 'navgraph region: ' .. tostring(err)) end
   end
   if applied then
+    if not started then
+      local roads = package.loaded['beamngEarth/roads']
+      if not roads or not roads.isDriveReady or roads.isDriveReady() then startTraffic() end
+    end
     local ok, err = pcall(launchRespawned, t0)
     if not ok then log('W', 'beamngEarth', 'navgraph launch scan: ' .. tostring(err)) end
     ok, err = pcall(overtakeScan, t0)
@@ -1423,7 +1427,10 @@ function M.update(aid, b, gov)
   if gov and gov.noteFrame then gov:noteFrame(sw()) end
   if okA then
     applied = { anchor = aid, serial = graph.serial, box = b and { b[1], b[2], b[3], b[4] } or {} }
-    if not started then startTraffic() end
+    -- AI cars after the drive corridor (asphalt/signs): not before grey roads under the car (2026-11-25).
+    local roads = package.loaded['beamngEarth/roads']
+    local driveOk = not roads or not roads.isDriveReady or roads.isDriveReady()
+    if not started and driveOk then startTraffic() end
     if respawnAll then
       respawnAll = false
       local gt = gameplay_traffic

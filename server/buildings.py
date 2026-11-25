@@ -5931,6 +5931,10 @@ FAR_SEND_M = float(os.environ.get("BNE_BLDFAR_SEND_M", "1600"))    # far buildin
                                                                     # sent within this (Euclidean: roads.tiles_near)
 FAR_DROP_M = float(os.environ.get("BNE_BLDFAR_DROP_M", str(FAR_SEND_M + 300)))     # ... dropped beyond
 FAR_PER_POSE = 4
+# Near-first (earthd Connection._bldfar_near_gate): while nearby road tiles are incomplete, only far-building tiles
+# within BLDFAR_NEAR_GATE_M are started. 0 disables. Same roads ring as vegetation.VEG_GATE_ROADS_M.
+BLDFAR_NEAR_GATE_M = float(os.environ.get("BNE_BLDFAR_NEAR_GATE_M", "1000"))
+
 # Far building packs (2026-11-13, the expo O work: a Fells Point place held ~377 far buildings tiles, a shape file each -
 # a third of the place's shape files, each ~2-5 ms to load in the game and a first draw): past PACK_INNER_M the far
 # buildings of a whole skyline square (geotiles.SKY_Z, 4 x 4 road geotiles) come as one shape (kind "bldpack", prefix
@@ -5971,7 +5975,7 @@ DRIVEWAY = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 19}     # a road tile ch
 
 
 def doors(items, lines, x0, y0, drives=None, infer_fences=True, galicia_fences=False, frame=None,
-          photo=None):
+          photo=None, z_at=None):
     """Prop rows (trees.lua rows, group "door") of a front door per house: on the wall whose middle is
     nearest a road and faces it, a row house's to one side, others' in the middle. lines: [(centreline
     (k, 2) in the anchor frame, half width[, class, urban])]. A building close to an urban main street gets
@@ -5981,6 +5985,8 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, galicia_fences=F
     galicia_fences: place vernacular Galician cierres (gl_chain / gl_hercules / gl_block) instead of the
     US wood fence — works without BNE_EU_ROAD_DETAILS. frame: EnuFrame for site_fences skip checks.
     photo: streetfront.PhotoPaving (orthophoto) — True/False fence detection; None falls back to hash share.
+    z_at: optional (x, y) -> ground Z for Galician fence panels (roadmesh.drawn_ground). Without it the
+    house's gmin is used and panels float over a road cut (Firmistáns DP-0205, 2026-11-25).
     """
     if not lines:
         return []
@@ -6109,10 +6115,10 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, galicia_fences=F
             if place:
                 rows.extend(_galicia_front_fence(
                     spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin, driveway,
-                    road_pack, local=bool(SMINOR[kseg])))
+                    road_pack, local=bool(SMINOR[kseg]), z_at=z_at))
         elif infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
             rows.extend(_front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
-                                     driveway, road_pack))
+                                     driveway, road_pack, z_at=z_at))
         p = a + d * (Le * f) + out * DOOR_OUT_M
         gd = door_ground(spec, edge, Le * f, gmax) if spec.stoop else gmax     # a stoop's door: over its own ground
         base = gd + (STOOP_H if spec.stoop else 0.0) + (PORCH_DECK_M if spec.porch else 0.0)   # (the deck / stoop)
@@ -6250,10 +6256,21 @@ def _galicia_want_fence(photo, a, d, Le, A, D, L2, half, seed):
     return _hash01(seed, "es-fence") < GALICIA_FENCE_SHARE
 
 
-def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None):
+def _panel_ground_z(z_at, x, y, fallback):
+    """Ground Z at (x, y) via z_at, else fallback (house gmin). Matches galicia_roadside.rows."""
+    if callable(z_at):
+        try:
+            return float(np.asarray(z_at(x, y)).ravel()[0])
+        except Exception:
+            pass
+    return float(fallback)
+
+
+def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None, z_at=None):
     """Prop rows of a fence along the front of a house's yard, parallel to the road at the back of the sidewalk,
     a little wider than the house, with gaps for the path to the door and the driveway. roads: (starts (n, 2), ends
-    (n, 2), half widths (n,)) of the roads near: no piece within FENCE_CLEAR_M of their edges."""
+    (n, 2), half widths (n,)) of the roads near: no piece within FENCE_CLEAR_M of their edges.
+    z_at: optional (x, y) -> ground Z per panel (else constant z)."""
     mid = a + d * (Le / 2)
     t = float(np.clip(((mid - A) * D).sum() / L2, 0, 1))
     q = A + t * D
@@ -6282,15 +6299,17 @@ def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None):
                                                         np.ascontiguousarray(roads[1], np.float64),
                                                         np.asarray(roads[2], np.float64) + FENCE_CLEAR_M)).any():
                 continue
-        rows.append([G_FENCE, round(float(p[0]), 2), round(float(p[1]), 2), round(float(z), 2), yaw, 1.0, 1.3,
+        pz = _panel_ground_z(z_at, float(p[0]), float(p[1]), z)
+        rows.append([G_FENCE, round(float(p[0]), 2), round(float(p[1]), 2), round(pz, 2), yaw, 1.0, 1.3,
                      round(_hash01(spec.seed, "fr", k), 3)])
     return rows
 
 
-def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None, local=False):
+def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None, local=False, z_at=None):
     """Galician cierre along the street front, parallel to the house wall (like site_fences / 43B).
 
     Independent of BNE_EU_ROAD_DETAILS. Flat-roof houses included. Chain style gets a hedge behind.
+    z_at: optional (x, y) -> ground Z per panel (else constant house gmin, which floats over a road cut).
     """
     import fences as fencesmod
     line = _galicia_front_line(a, d, Le, A, D, L2, half)
@@ -6326,14 +6345,16 @@ def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=N
                                                         np.asarray(roads[2], np.float64) + cull_m)).any():
                 continue
         rank = round(_hash01(spec.seed, "es-fr", k), 3)
-        rows.append([group, round(float(p[0]), 2), round(float(p[1]), 2), round(float(z), 2),
+        pz = _panel_ground_z(z_at, float(p[0]), float(p[1]), z)
+        rows.append([group, round(float(p[0]), 2), round(float(p[1]), 2), round(pz, 2),
                      yaw, 1.0, height, rank])
         if style == "gl_chain":
             # Privacy hedge on the plot side (toward the house).
             hp = p + toward_house * GALICIA_HEDGE_IN_M
             h_h = 1.8 + 0.18 * dmath.sin(float(hp.sum()) * 0.7)
+            hz = _panel_ground_z(z_at, float(hp[0]), float(hp[1]), z)
             rows.append([fencesmod.G_HEDGE, round(float(hp[0]), 2), round(float(hp[1]), 2),
-                         round(float(z), 2), yaw, 1.0, h_h, rank])
+                         round(hz, 2), yaw, 1.0, h_h, rank])
     return rows
 
 
