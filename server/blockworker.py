@@ -1714,6 +1714,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         if park is not None:
             import busstationpark
             park = park + busstationpark.rows(frame, _s.md, box, elev)
+            try:
+                import site_traffic
+                park = site_traffic.filter_parking(frame, park)
+            except Exception as ex:
+                log.warning("site_traffic parking: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         buildingsmod.brick_walks(walks, items, centre[0], centre[1], side)
         if walks_raw is not None:
             buildingsmod.brick_walks(walks_raw, items, centre[0], centre[1], side)

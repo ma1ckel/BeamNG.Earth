@@ -3348,6 +3348,11 @@ class Server:
             if park is not None:
                 import busstationpark
                 park = park + busstationpark.rows(anchor.frame, self.mapdata, box, elev)
+                try:
+                    import site_traffic
+                    park = site_traffic.filter_parking(anchor.frame, park)
+                except Exception as ex:
+                    log.warning("site_traffic parking: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             buildingsmod.brick_walks(walks, items, anchor.lat, anchor.lon)
         chunks += parkingmod.finish_markings(anchor.frame, tx, ty, self.mapdata, elev, items, marks,
                                              separate_bays=bool(frontage_country))

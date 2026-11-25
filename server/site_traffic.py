@@ -1,8 +1,12 @@
-"""Site-specific AI navgraph cuts (sever edges across a closed spur / barrier).
+"""Site-specific AI navgraph cuts and quiet-road overrides.
 
 Firmistáns DP-0205: the site guardrail closes the village spur mouth; OSM still
 joins that spur to DP-0205, so traffic drives into the rail. Drop every graph
 edge whose centreline crosses the same cut line as the guardrail.
+
+Firmistáns village access (user 2026-11-25): the narrow road from the forest up
+to DP-0205 sees ~1 car/hour and never has parked cars — demote drivability below
+the stock spawn floor and clear parking spots in that corridor.
 
 BNE_SITE_TRAFFIC_CUTS=off: none.
 """
@@ -27,7 +31,19 @@ FIRMISTANS_DP0205_CUT = {
     "pad_m": 2.0,
 }
 
-SITES = (FIRMISTANS_DP0205_CUT,)
+# Village access marked by the user (SW forest → NE DP-0205 junction): quiet + no parking.
+# Demote only local streets (drivability ≤ max_from); leave tertiary DP-0205 alone.
+FIRMISTANS_QUIET = {
+    "id": "firmistans_quiet_access",
+    "bbox": (42.82680, -8.62050, 42.82985, -8.61640),
+    "max_drivability": 0.30,   # below trafficUtils minDrivability 0.5 → no random spawns
+    "max_from": 0.85,          # only demote residential/unclassified/… (not tertiary 0.9)
+    "no_parking": True,
+}
+
+CUT_SITES = (FIRMISTANS_DP0205_CUT,)
+QUIET_SITES = (FIRMISTANS_QUIET,)
+SITES = CUT_SITES              # cut_edges iterates SITES (polylines)
 
 
 def _site_near_centre(site, frame, cx, cy, window):
@@ -119,7 +135,7 @@ def cut_edges(frame, pending, edges, cx, cy, window):
     if not ON or not edges or not pending:
         return edges
     cuts = []
-    for site in SITES:
+    for site in CUT_SITES:
         try:
             if not _site_near_centre(site, frame, cx, cy, window):
                 continue
@@ -150,3 +166,66 @@ def cut_edges(frame, pending, edges, cx, cy, window):
     if dropped:
         log.info("site_traffic: dropped %d navgraph edge(s) across site cut(s)", dropped)
     return kept
+
+
+def _point_in_bbox(lat, lon, bbox):
+    la0, lo0, la1, lo1 = bbox
+    return la0 <= lat <= la1 and lo0 <= lon <= lo1
+
+
+def lower_drivability(frame, pending, edges, cx, cy, window):
+    """Cap drivability on quiet-site local streets (in place); return edges."""
+    if not ON or not edges or not pending:
+        return edges
+    sites = []
+    for site in QUIET_SITES:
+        try:
+            if site.get("max_drivability") is None:
+                continue
+            if not _site_near_centre(site, frame, cx, cy, window):
+                continue
+            sites.append(site)
+        except Exception as ex:
+            log.warning("site_traffic: %s: %s: %s", site.get("id"), type(ex).__name__, ex)
+    if not sites:
+        return edges
+    n = 0
+    for e in edges:
+        a = pending.get(e[0])
+        b = pending.get(e[1])
+        if a is None or b is None:
+            continue
+        mid = 0.5 * (np.asarray(a[:2], np.float64) + np.asarray(b[:2], np.float64))
+        la, lo, _ = frame.enu_to_geodetic(float(mid[0]), float(mid[1]), 0.0)
+        driv = float(e[6])
+        for site in sites:
+            if driv > float(site.get("max_from", 1.0)):
+                continue
+            if not _point_in_bbox(float(la), float(lo), site["bbox"]):
+                continue
+            cap = float(site["max_drivability"])
+            if driv > cap:
+                e[6] = cap
+                n += 1
+            break
+    if n:
+        log.info("site_traffic: lowered drivability on %d quiet-road edge(s)", n)
+    return edges
+
+
+def filter_parking(frame, spots):
+    """Drop parked-car spot rows that fall inside a no_parking quiet site."""
+    if not ON or not spots:
+        return spots
+    bboxes = [s["bbox"] for s in QUIET_SITES if s.get("no_parking")]
+    if not bboxes:
+        return spots
+    xy = np.array([[r[0], r[1]] for r in spots], np.float64)
+    la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+    keep = np.ones(len(spots), bool)
+    for bbox in bboxes:
+        la0, lo0, la1, lo1 = bbox
+        keep &= ~((la >= la0) & (la <= la1) & (lo >= lo0) & (lo <= lo1))
+    if int((~keep).sum()):
+        log.info("site_traffic: cleared %d parking spot(s) in quiet corridors", int((~keep).sum()))
+    return [r for r, ok in zip(spots, keep) if ok]

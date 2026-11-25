@@ -73,6 +73,10 @@ def _candidates(outline, holes, kind, tags, streets, left_hand):
     facing = axis
     if street is not None and kind != "private":
         _, pos, tangent, spec = street
+        # Same carriageway-width rule as parking.curb_spots (user 2026-11-25).
+        import parking as parkingmod
+        if kind == "street" and spec.width < parkingmod.min_curb_width(bool(spec.oneway)):
+            return []
         direction = tangent if not spec.oneway or (spec.dir or 0) >= 0 else -tangent
         away = centre - pos
         sideways = np.array([-tangent[1], tangent[0]])

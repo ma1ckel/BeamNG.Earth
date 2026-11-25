@@ -1,7 +1,7 @@
 """Site-specific building patches (not from OpenStreetMap / Overture alone).
 
 Named housing type 43B (Firmistáns modern villa, Ames/Galicia):
-  - house: flat gravel / canto-rodado roof, no porch (the reusable look)
+  - house: flat gravel / canto-rodado roof, light grey granite facade, no porch
   - parking (explicit sites only): open 0.50 m wood-edged slab, anthracite Ø~0.14 m
     posts, enclosed wood lavadero under the back of the slab
 
@@ -26,6 +26,8 @@ ON = os.environ.get("BNE_SITE_BUILDINGS", "on") != "off"
 
 # Named housing type: flat gravel roof modern villa (prototype parcel 1319109).
 TYPE_43B = "43B"
+# Light cool-grey granite cladding (bne_bld_stone tint 5 — Street View 2026-11-25).
+TYPE_43B_GRANITE_TINT = 5
 # Traditional Galician dwelling: pitched clay tile, granite rubble, sash windows.
 TYPE_GALICIAN = "galician"
 # Corridor of modern flat-roof villas west of the Firmistáns road (Ames).
@@ -182,11 +184,14 @@ SITES = (FIRMISTANS_PARKING, FIRMISTANS_HOUSE, NEIGHBOR_PARKING, NEIGHBOR_HOUSE,
 
 
 def apply_type_43b_house(spec, bld):
-    """Reusable 43B dwelling look: flat gravel roof, no porch (keep walls / height)."""
+    """Reusable 43B dwelling look: flat gravel roof, light grey granite, no porch."""
+    granite = f"{bld.STONE}|{TYPE_43B_GRANITE_TINT}"
     return bld._spec_copy(
         spec,
         roof="flat",
         roof_mat=_gravel_roof(bld),
+        facade=granite,
+        wall=granite,
         porch=False,          # porches assume a pitched roof
         hf=False,
         skel=False,

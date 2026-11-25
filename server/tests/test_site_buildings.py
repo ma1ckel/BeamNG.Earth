@@ -145,6 +145,9 @@ class FirmistansParkingTest(unittest.TestCase):
         self.assertEqual(dwelling.house_type, site_buildings.TYPE_43B)
         self.assertEqual(dwelling.roof, "flat")
         self.assertTrue(str(dwelling.roof_mat).startswith(bld.ROOF_GRAVEL))
+        granite = f"{bld.STONE}|{site_buildings.TYPE_43B_GRANITE_TINT}"
+        self.assertEqual(dwelling.facade, granite)
+        self.assertEqual(dwelling.wall, granite)
         self.assertFalse(dwelling.porch)
         self.assertFalse(getattr(dwelling, "pilotis", None))
 

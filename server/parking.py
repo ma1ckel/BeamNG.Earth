@@ -28,14 +28,21 @@ PARK_CLASSES = {"residential", "tertiary", "secondary", "unclassified", "living_
 SPOT_LEN_M = 6.5            # a spot's length along the curb (US parallel parking: 6-7 m)
 SPOT_W_M = 2.5              # the stock spot size (city.sites.json: 2.5 x 6 x 3)
 CURB_OFF_M = 1.25           # the spot's centre this far from the curb into the road
-MIN_WIDTH_M = 7.0           # narrower streets: no parking lane
-BOTH_SIDES_M = 9.0          # wider streets park on both sides, narrower ones on one (hashed per street)
+# Carriageway must fit driving lanes + parked cars or traffic blocks (user Firmistáns
+# 2026-11-25): ~4 car-widths on two-way (~9 m), ~2 on one-way (~5 m).
+TWO_WAY_MIN_WIDTH_M = 9.0
+ONE_WAY_MIN_WIDTH_M = 5.0
+MIN_WIDTH_M = TWO_WAY_MIN_WIDTH_M   # legacy alias (two-way threshold)
+BOTH_SIDES_M = 9.0          # at/above this, park both sides; below (one-way only) one side
 STREET_SHARE = 0.85         # the share of eligible streets with curbside parking (hashed per street)
 CORNER_CLEAR_M = 9.0        # m kept clear of a run's ends (corners, crosswalks; US: 20 ft from a crosswalk)
 HYDRANT_CLEAR_M = 4.6       # m kept clear of a hydrant (US: 15 ft)
 DRIVE_CLEAR_M = 4.2         # m from a driveway's mouth to a spot's centre
 
 
+def min_curb_width(oneway=False):
+    """Minimum carriageway width (m) before curbside / street parking is allowed."""
+    return ONE_WAY_MIN_WIDTH_M if oneway else TWO_WAY_MIN_WIDTH_M
 
 
 def _owns(box, x, y):
@@ -56,7 +63,7 @@ def curb_spots(roads, walks, box, left_hand=False, directions=None):
         if fid is None or "pts" not in wk or fid not in by_fid:
             continue
         spec, line = by_fid[fid]
-        if not spec.urban or spec.width < MIN_WIDTH_M:
+        if not spec.urban or spec.width < min_curb_width(bool(spec.oneway)):
             continue
         if spec.cls not in PARK_CLASSES:
             import roads

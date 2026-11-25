@@ -89,6 +89,28 @@ class FirmistansTrafficCutTest(unittest.TestCase):
         self.assertEqual(len(kept), 1)
         self.assertEqual(kept[0][:2], ["c", "d"])
 
+    def test_quiet_access_lowers_drivability_and_clears_parking(self):
+        site = site_traffic.FIRMISTANS_QUIET
+        self.assertLessEqual(site["max_drivability"], 0.5)
+        self.assertTrue(site["no_parking"])
+        # Mid-corridor point inside the quiet bbox.
+        la = 0.5 * (site["bbox"][0] + site["bbox"][2])
+        lo = 0.5 * (site["bbox"][1] + site["bbox"][3])
+        frame = geodesy.EnuFrame(la, lo, 0.0)
+        e, n, _ = frame.geodetic_to_enu(la, lo, 0.0)
+        pending = {"a": (float(e) - 5.0, float(n)), "b": (float(e) + 5.0, float(n)),
+                   "c": (float(e) + 500.0, float(n) + 500.0), "d": (float(e) + 520.0, float(n) + 520.0)}
+        edges = [["a", "b", 0, 1, 1, 10.0, 0.8, 3.0],   # residential in quiet box
+                 ["c", "d", 0, 1, 1, 10.0, 0.9, 3.0]]  # far away / tertiary-like
+        site_traffic.lower_drivability(frame, pending, edges, float(e), float(n), 200.0)
+        self.assertAlmostEqual(edges[0][6], 0.30, places=2)
+        self.assertAlmostEqual(edges[1][6], 0.90, places=2)
+        spots = [[float(e), float(n), 0.0, 0.0],
+                 [float(e) + 800.0, float(n) + 800.0, 0.0, 0.0]]
+        kept = site_traffic.filter_parking(frame, spots)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0][:2], spots[1][:2])
+
 
 if __name__ == "__main__":
     unittest.main()

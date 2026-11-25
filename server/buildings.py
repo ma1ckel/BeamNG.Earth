@@ -192,8 +192,10 @@ WALL_TINTS = {               # houses with plain walls and laid-over windows: th
     PANEL: ((0.96, 0.94, 0.89), (0.86, 0.86, 0.86), (0.92, 0.85, 0.74), (0.78, 0.80, 0.82), (0.88, 0.78, 0.68),
             (0.62, 0.62, 0.60), (0.56, 0.54, 0.50)),    # the last two: weathered concrete (parking decks)
     METALWALL: ((0.88, 0.89, 0.90), (0.72, 0.74, 0.77), (0.84, 0.80, 0.72), (0.66, 0.72, 0.78)),
-    # limestone, honey, ochre and grey stone (the texture is a light ashlar: tinted down)
-    STONE: ((1.0, 0.93, 0.80), (0.98, 0.86, 0.66), (0.95, 0.80, 0.60), (0.86, 0.85, 0.82), (0.92, 0.88, 0.80)),
+    # limestone, honey, ochre and grey stone (the texture is a light ashlar: tinted down);
+    # 5: light cool grey granite (Firmistáns 43B Street View, 2026-11-25)
+    STONE: ((1.0, 0.93, 0.80), (0.98, 0.86, 0.66), (0.95, 0.80, 0.60), (0.86, 0.85, 0.82), (0.92, 0.88, 0.80),
+            (0.86, 0.87, 0.88)),
     STONE_RUBBLE: ((1.0, 1.0, 1.0), (1.05, 0.98, 0.90), (0.92, 0.90, 0.88)),
     CINDER: ((1.0, 1.0, 1.0), (0.92, 0.90, 0.86), (1.05, 1.04, 1.02)),
     # curtain walls (the user, 2026-10-14: "the skyscrapers all use the same texture and look the same colour"):

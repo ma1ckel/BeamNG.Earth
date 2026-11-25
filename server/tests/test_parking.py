@@ -79,14 +79,31 @@ class CurbTest(unittest.TestCase):
         self.assertEqual(sorted(map(tuple, a + b)), sorted(map(tuple, whole)))
 
     def test_no_parking_on_highways_country_roads_or_narrow_lanes(self):
-        for r in (street("t", "trunk"), street("c", urban=False), street("n", width=6.0)):
+        for r in (street("t", "trunk"), street("c", urban=False), street("n", width=6.0),
+                  street("n8", width=8.0)):  # two-way under 9 m: no room for parked cars
             self.assertEqual(parking.curb_spots([r], walks(r), (0, 0, 256, 256)), [])
 
-    def test_narrow_street_parks_one_side(self):
-        r = eligible(width=8.0)
+    def test_min_curb_width_by_oneway(self):
+        self.assertEqual(parking.min_curb_width(False), 9.0)
+        self.assertEqual(parking.min_curb_width(True), 5.0)
+        # Two-way at 9 m: parks (both sides at BOTH_SIDES_M).
+        r = eligible(width=9.0)
         spots = parking.curb_spots([r], walks(r), (0, 0, 256, 256))
         self.assertTrue(spots)
-        self.assertEqual(len({s[1] > 50 for s in spots}), 1)
+        self.assertEqual(len({s[1] > 50 for s in spots}), 2)
+        # One-way under 5 m: none; at 5.5 m: one side.
+        for k in range(50):
+            if furniture._h01(f"o{k}", "park") < parking.STREET_SHARE:
+                fid = f"o{k}"
+                break
+        narrow = (fid, roads.Spec(4.5, "paved", True, "residential", True),
+                  np.array([(-300.0, 50.0, 0.0), (600.0, 50.0, 0.0)]), 0.0)
+        self.assertEqual(parking.curb_spots([narrow], walks(narrow), (0, 0, 256, 256)), [])
+        wide1 = (fid, roads.Spec(5.5, "paved", True, "residential", True),
+                 np.array([(-300.0, 50.0, 0.0), (600.0, 50.0, 0.0)]), 0.0)
+        one = parking.curb_spots([wide1], walks(wide1), (0, 0, 256, 256))
+        self.assertTrue(one)
+        self.assertEqual(len({s[1] > 50 for s in one}), 1)
 
     def test_clear_of_hydrants_and_driveways(self):
         r = eligible()
