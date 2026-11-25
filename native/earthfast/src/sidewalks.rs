@@ -8,7 +8,7 @@ use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2}
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-const CURB_H: f64 = 0.15;
+const CURB_H: f64 = 0.10;   // keep in sync with server/sidewalks.py (user 2026-11-18: bumper scrapes at 0.15)
 const SINK: f64 = 0.10;
 const BACK_RUN: f64 = 2.0;
 const BATTER: f64 = 0.02;

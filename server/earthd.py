@@ -3289,7 +3289,44 @@ class Server:
             margin = streetfront.BUILT_FRONT_M + 2. if frontage_country else 2.
             rings = buildingsmod.near_rings(anchor.frame, tx, ty, self.mapdata, margin=margin, skip=skip)
             props[:] = furnituremod.off_buildings(props, rings)
-            props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR"))
+            # Galicia: vernacular cierres via doors (no BNE_EU_ROAD_DETAILS needed). Elsewhere keep US fences
+            # except in France (regional yard panels from streetfront). Orthophoto gates yes/no when cached.
+            import fences as fencesmod
+            galicia = fencesmod.in_galicia(anchor.lat, anchor.lon)
+            galicia_photo = None
+            if galicia:
+                cache_dir = getattr(self.mapdata, "cache_dir", None) or getattr(self, "cache_dir", None)
+                if cache_dir is not None:
+                    try:
+                        galicia_photo = streetfront.cached_photo(anchor.frame, box, cache_dir)
+                    except Exception as ex:
+                        log.debug("galicia fence photo: tile %s_%s: %s", tx, ty, ex)
+            props.extend(buildingsmod.doors(
+                items, lines, x0, y0, drives,
+                infer_fences=(frontage_country != "FR") and not galicia,
+                galicia_fences=galicia, frame=anchor.frame, photo=galicia_photo))
+            if galicia and galicia_photo is not None:
+                try:
+                    import galicia_perimeter
+                    props.extend(galicia_perimeter.rows(
+                        items, lines, x0, y0, galicia_photo,
+                        lambda x, y: roadmeshmod.drawn_ground(
+                            anchor.frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)],
+                            self.anchor_q(anchor)),
+                        frame=anchor.frame))
+                except Exception as ex:
+                    log.debug("galicia_perimeter: tile %s_%s: %s", tx, ty, ex)
+            if galicia:
+                try:
+                    import galicia_roadside
+                    props.extend(galicia_roadside.rows(
+                        items, lines, x0, y0, galicia_photo,
+                        lambda x, y: roadmeshmod.drawn_ground(
+                            anchor.frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)],
+                            self.anchor_q(anchor)),
+                        frame=anchor.frame))
+                except Exception as ex:
+                    log.debug("galicia_roadside: tile %s_%s: %s", tx, ty, ex)
             props.extend(buildingsmod.toll_booth_rows(items, x0, y0))
             drives.extend(buildingsmod.garage_drives(items, lines, x0, y0))
             chunks += drives
@@ -3371,6 +3408,11 @@ class Server:
             self.country(anchor), guardrail_rows, tx, ty, chunks, wide)
         guardrail_rows = guardrail_rows + blockworker._kantstolpe_rows(
             anchor.frame, near_roads, box, elev, self.country(anchor), guardrail_rows, tx, ty)
+        try:
+            import site_guardrails
+            guardrail_rows = guardrail_rows + site_guardrails.rows(anchor.frame, box, elev, roads=near_roads)
+        except Exception as ex:
+            log.warning("site_guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         guardrail_rows = guardrail_rows + blockworker._sign_rows(
             anchor.frame, cell_fn, near_roads, sign_nodes, box, elev, urban, self.road_widths, self.left_hand(anchor),
             self.country(anchor), tx, ty, wide)
@@ -3394,6 +3436,20 @@ class Server:
             rwalls = rwalls + fences.stone_walls(anchor.frame, infra_fn, box, elev, roads=near_roads)
         except Exception as ex:
             log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+        # bake 3dmr / local models before city walls so their suppression circles cut the procedural curtain
+        custom_entries = []             # the tile's baked 3dmr.eu / local models (roads.write_tile's "b3dmr")
+        _baked_entries, _baked_radii = [], []
+        if self.buildings and _custom and self.out_dir and self.vfs_dir:
+            _baked_entries, _baked_radii, _boxes = buildingsmod.custom_models(
+                anchor.frame, _custom, elev, self.out_dir, self.vfs_dir, road_ends=_bridge_ends,
+                items=items, origin=(x0, y0))
+            custom_entries = _baked_entries
+        try:
+            import citywalls
+            rwalls = rwalls + citywalls.walls(anchor.frame, infra_fn, box, elev, roads=near_roads,
+                                              suppress=_baked_radii)
+        except Exception as ex:
+            log.warning("city walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
         import railways
         rail_props = []                 # (buffer stops and the walk signs at footway crossings: railways.tile_mesh's furniture)
@@ -3413,15 +3469,8 @@ class Server:
         bld = None
         garage_sound = ()
         oil_wells = []
-        custom_entries = []             # the tile's baked 3dmr.eu / local models (roads.write_tile's "b3dmr")
         if self.buildings:
             import oilwells
-            _baked_entries, _baked_radii = [], []
-            if _custom and self.out_dir and self.vfs_dir:
-                _baked_entries, _baked_radii, _boxes = buildingsmod.custom_models(
-                    anchor.frame, _custom, elev, self.out_dir, self.vfs_dir, road_ends=_bridge_ends,
-                    items=items, origin=(x0, y0))
-                custom_entries = _baked_entries
             bld, _ = buildingsmod.road_tile(anchor.frame, tx, ty, self.mapdata, elev, None, None,
                                             items, entries=_baked_entries, radii=_baked_radii)
             garage_sound = buildingsmod.garage_sound_boxes(items, *roadsmod.tile_bbox(tx, ty)[:2],
@@ -3437,6 +3486,11 @@ class Server:
                     roads=near_roads, french=frontage_country == "FR"))
             except Exception as ex:
                 log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+            import site_fences
+            try:
+                props.extend(site_fences.rows(anchor.frame, box, elev, roads=near_roads))
+            except Exception as ex:
+                log.warning("site_fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import picnic
             land_fn = lambda key: self.mapdata.cell(key, layers=("land_use",), kind="demand").layers.get("land_use")
             bld_fn = lambda key: self.mapdata.cell(key, layers=("buildings",), kind="demand").layers.get("buildings")
@@ -8575,7 +8629,8 @@ class Connection:
         # ... plus what most of them are and whether our own per-host limit holds them (the user, 2026-11-11: players
         # with gigabit lines read "1 MB/s" as their connection; it is the photo hosts' request limits)
         top = getattr(meter, "top", None)
-        what = (netfetch.ROLES.get(top) or "").split(";")[0].strip() if top else ""
+        # role_of: ROLES plus regional orthophoto hosts (PNOA, IGN, …); first clause is the loading label.
+        what = (netfetch.role_of(top) or "").split(";")[0].strip() if top else ""
         net = [int(act), round(mb, 1), round(rate, 2), what, bool(getattr(meter, "waiting", 0))]
         counts = (self.ground_progress(aid), roads, trees, far, tuple(net))
         now = time.monotonic()

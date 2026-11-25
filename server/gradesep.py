@@ -37,7 +37,9 @@ log = logging.getLogger("earthd.gradesep")
 MODE = os.environ.get("BNE_GRADESEP", "tunnels")
 ON = MODE == "on"
 TUNNELS = MODE in ("on", "tunnels")
-VERSION = 2             # in MapData.versions(): every cell's ranges (cell_facts) and tiles made again on a change
+VERSION = 8             # in MapData.versions(): every cell's ranges (cell_facts) and tiles made again on a change
+                        # 8: bad short tunnels (DEM grade > BAD_TUNNEL_GRADE, shallow cover, no valid underpass) opened
+                        # to ground, no bridge (Lugo Carril das Flores); 7: near-over dropped; 6: near-over try
 DEM_ZOOM = 15
 SEP_M = 4.0             # m the upper line's ground stands above the lower one's (medians of four heights each)
 SIDE_M = 2.0            # m ... at least, on each side of each line
@@ -58,6 +60,12 @@ TURN_COS = 0.7          # a span goes on onto a joined line turning less than ~4
 SHORT_ROAD_TUNNEL_M = 80.0  # m: a road's tunnel this short crossed by a ground line ...
 UNDERPASS_COVER_M = 12.0    # ... with less ground over it than this (over its approaches PORTAL_OUT_M past its portals)
 PORTAL_OUT_M = 10.0         # is an underpass: ground under the line over it, which gets the bridge (_underpasses)
+# A short tunnel rejected as an underpass (no valid bridge over it) whose DEM still shows a cliff steeper than this
+# and shallow cover: open it to ground and drop the structure (Lugo Carril das Flores: OSM tunnel, DEM -50..-110 %,
+# no Montero bridge). how 5 in _gradesep_why. BNE_BAD_TUNNEL=off turns it off.
+BAD_TUNNEL_ON = os.environ.get("BNE_BAD_TUNNEL", "on") != "off"
+BAD_TUNNEL_GRADE = float(os.environ.get("BNE_BAD_TUNNEL_GRADE", "0.40"))
+BAD_TUNNEL_STEP_M = 2.0     # m between DEM samples along a candidate
 CUT_SIDE_M = (15.0, 25.0, 35.0, 45.0)  # m along the line over a longer one's crossing where its ground is read either
                             # side: a cutting (SEP_M over the crossing's ground somewhere on both) makes it an underpass
                             # (a dual carriageway's cutting is 40 m wide and more: Highway 3 at Hameenlinna)
@@ -273,6 +281,7 @@ def _spans(md, key, feats):
           np.ascontiguousarray(f.part_off, np.int64), r[2], r[3], ab[0], ab[1], r[1]) for f, r, ab in zip(lays, lr, fpab)],
         row_layer, row)
     oi = owner[groups]                  # (each line's row in the cell's own layer, -1: none)
+    bad_open = []                       # rejected short tunnels opened to ground (no bridge): (oi, oa, ob)
     if (kinds == 3).any():
         try:
             keep = _underpasses(md, frame, pts, starts, kinds, groups)
@@ -280,20 +289,29 @@ def _spans(md, key, feats):
             log.debug("gradesep %s underpasses: %s: %s", key, type(e).__name__, e)
             revisit.fault()
             return {}
+        if BAD_TUNNEL_ON:
+            try:
+                bad_open = _bad_tunnel_opens(md, frame, pts, starts, kinds, oi, oa, ob, keep)
+            except Exception as e:
+                log.debug("gradesep %s bad tunnels: %s: %s", key, type(e).__name__, e)
+                revisit.fault()
+                return {}
         if not keep.all():
             pts = pts[np.repeat(keep, np.diff(starts))]
             starts = np.r_[0, np.cumsum(np.diff(starts)[keep])].astype(np.int64)
             kinds, halves, groups, oi, oa, ob = (v[keep] for v in (kinds, halves, groups, oi, oa, ob))
-    if not len(kinds):
+    if not len(kinds) and not bad_open:
         return {}
-    fast.require(169, "gradesep_candidates")
-    cand, smp = fast._ef.gradesep_candidates(pts, starts, kinds, halves, groups, de, np.array(
-        [END_M, SAMPLE_GAP_M, SAMPLE_STEP_M, MIN_SIN, TOUCH_M, GAP_MAX_M, TURN_COS, GAP_SHARE, 0.0 if ON else 1.0],
-        np.float64))
-    if not ON and len(cand):        # (tunnels only: the lines over a short tunnel, how 1; only those were tried)
-        one = cand[:, 5] == 1.0
-        cand, smp = cand[one], smp.reshape(-1, 8, 2)[one].reshape(-1, 2)
-    oi_l, oa_l, ob_l = oi.tolist(), oa.tolist(), ob.tolist()
+    cand, smp = np.zeros((0, 6)), np.zeros((0, 2))
+    if len(kinds):
+        fast.require(169, "gradesep_candidates")
+        cand, smp = fast._ef.gradesep_candidates(pts, starts, kinds, halves, groups, de, np.array(
+            [END_M, SAMPLE_GAP_M, SAMPLE_STEP_M, MIN_SIN, TOUCH_M, GAP_MAX_M, TURN_COS, GAP_SHARE,
+             0.0 if ON else 1.0], np.float64))
+        if not ON and len(cand):        # (tunnels only: the lines over a short tunnel, how 1; only those were tried)
+            one = cand[:, 5] == 1.0
+            cand, smp = cand[one], smp.reshape(-1, 8, 2)[one].reshape(-1, 2)
+    oi_l, oa_l, ob_l = (oi.tolist(), oa.tolist(), ob.tolist()) if len(kinds) else ([], [], [])
     out, why = {}, []                   # (why: (row, from, to, how) for probes, feats._gradesep_why)
 
     def back(rows, xs):                 # (fractions in the frame's metric as the level ranges measure them)
@@ -304,12 +322,19 @@ def _spans(md, key, feats):
                                       np.ascontiguousarray(feats.ring_off, np.int64),
                                       np.ascontiguousarray(feats.part_off, np.int64), np.asarray(rows, np.int64),
                                       np.asarray(xs, np.float64)).tolist()
-    under = np.flatnonzero((kinds == 3) & (oi >= 0)).tolist()     # the underpasses: ground under the road bridging them
+    under = np.flatnonzero((kinds == 3) & (oi >= 0)).tolist() if len(kinds) else []
     ab = back([oi_l[ln] for ln in under for _ in (0, 1)], [x for ln in under for x in (oa_l[ln], ob_l[ln])])
     for k, ln in enumerate(under):
         i, a, b = oi_l[ln], ab[2 * k], ab[2 * k + 1]
         out.setdefault(i, []).append((round(a, 6), round(b, 6), "ground"))
         why.append((i, round(a, 6), round(b, 6), 3))
+    if bad_open:
+        ab = back([i for i, _, _ in bad_open for __ in (0, 1)],
+                  [x for _, a, b in bad_open for x in (a, b)])
+        for k, (i, _, _) in enumerate(bad_open):
+            fa, fbb = round(ab[2 * k], 6), round(ab[2 * k + 1], 6)
+            out.setdefault(i, []).append((fa, fbb, "ground"))
+            why.append((i, fa, fbb, 5))     # how 5: bad tunnel opened, no bridge
     if not len(cand):
         return _merged(feats, out, why)
     z = np.full(len(smp), np.nan)
@@ -351,6 +376,106 @@ def _merged(feats, out, why):
                 m.append([a, b, k])
         out[i] = [tuple(r) for r in m]
     feats.__dict__["_gradesep_why"] = why
+    return out
+
+
+def _poly_len(poly):
+    if len(poly) < 2:
+        return 0.0
+    return float(np.sum(np.hypot(np.diff(poly[:, 0]), np.diff(poly[:, 1]))))
+
+
+def _poly_samples(poly, step):
+    """Points every step m along poly, including both ends."""
+    if len(poly) < 2:
+        return [poly[0]] if len(poly) else []
+    out = [poly[0]]
+    acc = 0.0
+    next_s = step
+    for k in range(len(poly) - 1):
+        a, b = poly[k], poly[k + 1]
+        seg = float(np.hypot(*(b - a)))
+        if seg <= 0:
+            continue
+        while next_s <= acc + seg:
+            u = (next_s - acc) / seg
+            out.append(a + u * (b - a))
+            next_s += step
+        acc += seg
+    if float(np.hypot(*(out[-1] - poly[-1]))) > 0.01:
+        out.append(poly[-1])
+    return out
+
+
+def _bad_tunnel_opens(md, frame, pts, starts, kinds, oi, oa, ob, keep):
+    """Short road tunnels _underpasses rejected (keep False) whose DEM grade exceeds BAD_TUNNEL_GRADE and whose
+    cover over the portals is shallow (UNDERPASS_COVER_M): open as ground, no bridge. A real bore under a hill keeps
+    high cover and stays a tunnel. Joined pieces that together reach SHORT_ROAD_TUNNEL_M stay tunnels (Overture
+    splits). Returns [(owner row, from, to), ...] in the frame-metric fractions of the pieces."""
+    out = []
+    if not BAD_TUNNEL_ON or BAD_TUNNEL_GRADE <= 0.0:
+        return out
+    cand = [ln for ln in range(len(kinds)) if kinds[ln] == 3 and not keep[ln] and int(oi[ln]) >= 0]
+    if not cand:
+        return out
+    lens = [_poly_len(pts[starts[ln]:starts[ln + 1]]) for ln in cand]
+    parent = list(range(len(cand)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    ends = []
+    for p, ln in enumerate(cand):
+        poly = pts[starts[ln]:starts[ln + 1]]
+        ends.append((poly[0], poly[-1]))
+        for e in ends[-1]:
+            for q in range(p):
+                if min(float(np.hypot(*(e - f))) for f in ends[q]) < TOUCH_M:
+                    parent[find(q)] = find(p)
+    total = {}
+    for p, L in enumerate(lens):
+        r = find(p)
+        total[r] = total.get(r, 0.0) + L
+    ask, meta = [], []
+    for p, ln in enumerate(cand):
+        if total[find(p)] >= SHORT_ROAD_TUNNEL_M or lens[p] <= 0.0:
+            continue
+        poly = pts[starts[ln]:starts[ln + 1]]
+        samp = _poly_samples(poly, BAD_TUNNEL_STEP_M)
+        if len(samp) < 3:
+            continue
+        u0 = poly[0] - poly[1]
+        u1 = poly[-1] - poly[-2]
+        h0 = max(float(np.hypot(*u0)), 1e-9)
+        h1 = max(float(np.hypot(*u1)), 1e-9)
+        portals = [poly[0] + PORTAL_OUT_M * u0 / h0, poly[-1] + PORTAL_OUT_M * u1 / h1]
+        i0 = len(ask)
+        ask.extend(samp)
+        i1 = len(ask)
+        ask.extend(portals)
+        meta.append((ln, i0, i1, len(samp)))
+    if not meta:
+        return out
+    xy = np.asarray(ask, np.float64).reshape(-1, 2)
+    la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
+    z = np.asarray(_dem(md).sample(np.asarray(la), np.asarray(lo), DEM_ZOOM), np.float64)
+    for ln, i0, i1, n in meta:
+        zt = z[i0:i0 + n]
+        zp = z[i1:i1 + 2]
+        if not (np.isfinite(zt).all() and np.isfinite(zp).all()):
+            continue
+        cover = float(np.nanmax(zt) - np.nanmin(zp))
+        if cover >= UNDERPASS_COVER_M:
+            continue
+        dz = np.abs(np.diff(zt))
+        if len(dz) < 1:
+            continue
+        if float(np.max(dz)) / BAD_TUNNEL_STEP_M < BAD_TUNNEL_GRADE:
+            continue
+        out.append((int(oi[ln]), float(oa[ln]), float(ob[ln])))
     return out
 
 

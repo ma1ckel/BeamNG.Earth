@@ -2402,12 +2402,19 @@ def ask_game_dir(ask=None, searched=True):
 
 
 def beammp_install(user_dir, dd, ask=None):
-    """BeamMP isn't installed: the player is asked (the user, 2026-10-24: "Yes/No/No and dont ask again", on both
-    systems). Yes: the official launcher downloaded (bmplaunch.download). No: not this time. Don't ask again: the
-    setting "Start BeamMP with BeamNG.Earth" turned off (turning it on again in the game asks again). Returns the
-    launcher's path, or None."""
+    """BeamMP isn't installed: for now skip the install prompt and continue in single player (default No).
+
+    Persists "Start BeamMP with BeamNG.Earth" off so the next starts do not ask again; turn that setting on in the
+    game (or pass --beammp-launcher) when multiplayer is wanted. ask= keeps the old Yes/No/Don't/Have prompt for tests.
+    """
     import bmplaunch
-    ask = ask or input
+    if ask is None:
+        # (default No for now: the Y/N/D/H prompt was asked every start when BeamMP was missing)
+        bmplaunch.set_on_launch(user_dir, False)
+        say("BeamMP not installed; continuing in single player (not asked).")
+        say("  To use multiplayer later, turn on \"Start BeamMP with BeamNG.Earth\"")
+        say("  in the game: Pause menu, Mods, BeamNG.Earth.")
+        return None
     say("BeamMP (multiplayer: play on BeamNG.Earth servers with other players) is not installed.")
     question = ("  Install the official BeamMP launcher now (a few MB from GitHub)?" if IS_WIN else
                 "  Build BeamMP's launcher from its source now (a few minutes, once)?")

@@ -239,6 +239,15 @@ GUARD_WINDOW = {"motorway": (50.0, 0.5), "trunk": (50.0, 0.5), "primary": (40.0,
 GUARD_WINDOW_OTHER = (10.0, 2.0)
 GUARD_REACH_M = 3.0         # m past a road's edge an end still joins it (as JUNCTION_REACH_M)
 GUARD_DESIGNED_M = 0.3      # m from the natural height from which a point counts as a solved shape (a fill, a dip)
+# Soften DEM cliffs on the centreline after median/Gaussian (Lugo Carril das Flores: -51 % at an underpass portal
+# the grade_guard would leave, because the natural profile itself is that steep). Caps consecutive grade at
+# SOFT_GRADE[cls]; mountain-pass roads left alone. BNE_SOFT_GRADE=off turns it off. Runs of |grade| above
+# HEAL_CLIFF_GRADE are first replaced by a ramp at most SOFT_GRADE (portal cotas equalised through the stretch).
+SOFT_GRADE_ON = os.environ.get("BNE_SOFT_GRADE", "on") != "off"
+SOFT_GRADE = {"motorway": 0.08, "trunk": 0.08, "primary": 0.12, "secondary": 0.12, "tertiary": 0.15,
+              "unclassified": 0.15, "residential": 0.15, "living_street": 0.18, "service": 0.18,
+              "pedestrian": 0.15}
+HEAL_CLIFF_GRADE = float(os.environ.get("BNE_HEAL_CLIFF", "0.40"))
 JUNCTION_HOLD_PAD_M = 2.0   # m beyond the joined road's carriageway a side road keeps its height (_hold_junction_corridors)
 JUNCTION_HOLD_GRADE = 0.12  # ... and goes back to its own profile at most this steep
 # A road's change at a junction eased back to its own profile no longer than it must be (junction_pads): the cosine adds
@@ -676,6 +685,65 @@ SEAM_MOUTH_GRADE = 0.08     # ... and goes back to its own profile at this grade
 SEAM_DECK_GRADE = 0.01      # a single span between two abutments is not tilted more than this by the ground at its ends: the
                             # rest of their difference is shared between the two approaches (_grade_match) ...
 SEAM_MATCH_MAX_M = 4.0      # ... at most this each (bad data: rather a steep deck)
+
+
+def heal_cliff_profile(z, step, trigger, gmax):
+    """Replace DEM runs steeper than trigger with a linear ramp no steeper than gmax: expand the run until the
+    portal-to-portal grade fits, then interpolate (gradesep bad tunnels / Lugo Carril: equalise the cotas through the
+    failed bridge/tunnel stretch). Pure."""
+    out = np.asarray(z, np.float64).copy()
+    n = len(out)
+    if n < 3 or step <= 0.0 or trigger <= 0.0 or gmax <= 0.0:
+        return out
+    g = np.abs(np.diff(out)) / float(step)
+    i = 0
+    while i < n - 1:
+        if g[i] <= trigger:
+            i += 1
+            continue
+        j = i + 1
+        while j < n - 1 and g[j] > trigger:
+            j += 1
+        lo, hi = i, j
+        while abs(out[hi] - out[lo]) > gmax * (hi - lo) * step + 1e-9:
+            grew = False
+            if lo > 0:
+                lo -= 1
+                grew = True
+            if hi < n - 1:
+                hi += 1
+                grew = True
+            if not grew:
+                break
+        if hi > lo:
+            out[lo:hi + 1] = np.linspace(float(out[lo]), float(out[hi]), hi - lo + 1)
+            g = np.abs(np.diff(out)) / float(step)
+            i = hi
+        else:
+            i += 1
+    return out
+
+
+def soft_grade_profile(z, step, gmax):
+    """Cap consecutive |dz|/ds at gmax with two sweeps (ends pinned): a DEM cliff becomes a driveable ramp.
+    Like dirt_step_clamp: forward from the start, pin the end, then backward. If the ends are farther apart than
+    gmax allows over the length, the profile is left alone (no end cliff invented). Pure."""
+    z = np.asarray(z, np.float64)
+    n = len(z)
+    if n < 3 or gmax <= 0.0 or step <= 0.0:
+        return z.copy()
+    lim = float(gmax) * float(step)
+    z0, z1 = float(z[0]), float(z[-1])
+    if abs(z1 - z0) > lim * (n - 1) + 1e-9:
+        return z.copy()
+    out = z.copy()
+    for i in range(1, n):
+        out[i] = min(out[i - 1] + lim, max(out[i - 1] - lim, out[i]))
+    out[-1] = z1
+    for i in range(n - 2, -1, -1):
+        out[i] = min(out[i + 1] + lim, max(out[i + 1] - lim, out[i]))
+    out[0] = z0
+    return out
 
 
 def median_profile(z, step, width):
@@ -1291,7 +1359,17 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
     False: level across (a roundabout's ring)."""
     built = spec.kind in roadsmod.BUILT
     zs = smooth_profile(median_profile(z, step, MEDIAN_M if built else DIRT_MEDIAN_M), step,
-                        profile_sigma(spec, coarse))[ext[0]:len(z) - ext[1]]
+                        profile_sigma(spec, coarse))
+    # Soften DEM cliffs on built roads (Lugo Carril das Flores: -51 % / -110 % at a failed tunnel). Mountain-pass
+    # roads keep their natural grades. Heal runs over HEAL_CLIFF_GRADE first (equalise portal cotas through the
+    # stretch), then cap consecutive grade. Runs on the extended profile so the pinned ends are abutments / neighbours.
+    if SOFT_GRADE_ON and built and not getattr(spec, "mountain", False):
+        gmax = SOFT_GRADE.get(spec.cls)
+        if gmax is not None:
+            if HEAL_CLIFF_GRADE > 0.0:
+                zs = heal_cliff_profile(zs, step, HEAL_CLIFF_GRADE, gmax)
+            zs = soft_grade_profile(zs, step, gmax)
+    zs = zs[ext[0]:len(z) - ext[1]]
     bumps = dirt_bumps(xy, spec, len(z), ext, step)
     if bumps is not None:                       # (not smoothed again: a pothole's edge is sharp, that is the point)
         damage = bumps[ext[0]:len(z) - ext[1]].copy()

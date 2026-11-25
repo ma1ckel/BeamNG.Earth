@@ -981,5 +981,30 @@
       {}
     ],
     "translucent": false
+  },
+  "bne_bld_roof_gravel": {
+    "name": "bne_bld_roof_gravel",
+    "mapTo": "bne_bld_roof_gravel",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c8e2a1f0-4b7d-5e91-9a3c-1d6f8e2b0a44",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/gravel.color.dds",
+        "metallicFactor": 0,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true,
+        "roughnessFactor": 0.98
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false
   }
 }

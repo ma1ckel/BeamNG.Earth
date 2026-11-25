@@ -77,9 +77,12 @@ class RoadClearanceTest(unittest.TestCase):
 
     def test_clear_and_slight_overlaps_are_left(self):
         cw = street()
-        out, stats = items_of([ll(20, 105, 12, 10), ll(60, 103.9, 12, 10)], cw)     # clear; 0.1 m in (TOL)
+        # clear; 0.05 m in stays under TOL (0.1); 0.25 m in is cut back
+        out, stats = items_of([ll(20, 105, 12, 10), ll(60, 103.95, 12, 10)], cw)
         self.assertEqual(stats, {})
         self.assertAlmostEqual(abs(bld._area2(out[1][0].ring)) / 2, 120.0, delta=0.01)
+        out2, stats2 = items_of([ll(60, 103.75, 12, 10)], cw)
+        self.assertEqual(stats2.get("osm_trimmed"), 1, stats2)
 
     def test_a_machine_learned_footprint_deep_in_the_lanes_is_left_out(self):
         cw = street()
@@ -116,8 +119,10 @@ class RoadClearanceTest(unittest.TestCase):
 
     def test_canopies_and_off_switch(self):
         cw = street()
-        out, stats = items_of([ll(20, 90, 20, 20)], cw, classes=["roof"])     # a fuel station's canopy: driven under
-        self.assertEqual(stats, {})
+        # a fuel canopy over the carriageway is cut back (was skipped; posts stood in the lane, Lugo 2026-11-18)
+        out, stats = items_of([ll(20, 90, 20, 20)], cw, classes=["roof"], heights=[4.0])
+        self.assertTrue(stats.get("osm_trimmed") or stats.get("osm_pieces") or stats.get("osm_dropped"), stats)
+        self.assertLessEqual(depth(out, cw), 0.0)
         try:
             bld.ROAD_CLEAR_ON = False
             out, stats = items_of([ll(20, 102, 12, 10)], cw)
@@ -126,12 +131,31 @@ class RoadClearanceTest(unittest.TestCase):
         finally:
             bld.ROAD_CLEAR_ON = True
 
+    def test_a_low_building_that_cannot_be_cut_is_dropped(self):
+        # fully across the street and too low for a passage: drop (was "kept", walls in the lane)
+        cw = street()
+        out, stats = items_of([ll(20, 96, 40, 8)], cw, heights=[3.0])
+        self.assertEqual(stats.get("osm_dropped"), 1, stats)
+        self.assertEqual(len(out), 0)
+
     def test_carriageway_segments_follow_the_road_specs(self):
         f = features([[(-200, 100), (300, 100)], [(-200, 50), (300, 50)]], ["residential", "service"],
                      subclasses=[(1, "driveway")])
         seg, half = bld.carriageway_segments(FRAME, [f, f], 0, 0)
         self.assertTrue(np.allclose(seg[:, [1, 3]], 100.0, atol=0.5), "the driveway left out, the street once")
         self.assertAlmostEqual(float(half[0]), roads.road_specs(f)[0].width / 2, places=6)
+
+    def test_asphalted_track_clears_a_house_in_its_lane(self):
+        # Firmistáns: site_roads paints highway=track asphalt, but clearance used to
+        # ignore track — houses stayed in the lane (user 2026-11-24).
+        self.assertIn("track", bld.ROAD_CLEAR_CLASSES)
+        f = features([[(-200, 100), (300, 100)]], ["track"])
+        seg, half = bld.carriageway_segments(FRAME, [f], 0, 0)
+        self.assertIsNotNone(seg)
+        # Track half-width is ~1.75 m; start the footprint 1 m past the centreline.
+        out, stats = items_of([ll(20, 101.0, 12, 10)], (seg, half))
+        self.assertEqual(stats.get("osm_trimmed"), 1, stats)
+        self.assertLessEqual(depth(out, (seg, half)), 0.0)
 
 
 def tunnel(points, width=5.5):

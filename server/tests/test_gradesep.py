@@ -227,7 +227,36 @@ class UnderpassTest(unittest.TestCase):
         hill = lambda e, n: np.where(np.abs(n - n0[0]) < 15.0, 20.0, 0.0)
         f = hooked(cross(("residential", "secondary"), flags=[(1, "is_tunnel", 0.45, 0.55)]), hill)
         self.assertEqual([k for _, _, k in roads.level_ranges(f, 1)], ["tunnel"])
-        self.assertEqual(roads.level_ranges(f, 0), [])
+
+    def test_a_bad_short_tunnel_with_a_dem_cliff_opens_to_ground(self):
+        # Lugo Carril das Flores: OSM tunnel, no valid bridge over it, DEM cliff > 40 % and shallow cover → ground,
+        # no invented bridge on the road beside it
+        _, n0, _ = FRAME.geodetic_to_enu(np.array([LAT]), np.array([LON]), 0.0)
+
+        def cliff(e, n):
+            # flat approaches, then a 5 m drop over ~8 m along the NS tunnel (~62 %)
+            dn = n - n0[0]
+            return np.where(dn < -4.0, 5.0, np.where(dn > 4.0, 0.0, 5.0 * (4.0 - dn) / 8.0))
+
+        f = hooked(features([[(0.0, -30.0), (0.0, 30.0)], [(6.0, -200.0), (6.0, 200.0)]],
+                            ["residential", "tertiary"], flags=[(0, "is_tunnel")]), cliff)
+        self.assertEqual(roads.level_ranges(f, 0), [], "bad tunnel opened to ground")
+        self.assertEqual(roads.level_ranges(f, 1), [], "no bridge invented on the upper/beside road")
+        why = f.__dict__.get("_gradesep_why") or []
+        self.assertTrue(any(h == 5 for *_, h in why), why)
+
+    def test_a_bad_tunnel_under_a_hill_stays_a_tunnel(self):
+        # same cliff geometry but 20 m of cover: a real bore, keep the tunnel
+        _, n0, _ = FRAME.geodetic_to_enu(np.array([LAT]), np.array([LON]), 0.0)
+
+        def hill_cliff(e, n):
+            dn = n - n0[0]
+            base = np.where(dn < -4.0, 5.0, np.where(dn > 4.0, 0.0, 5.0 * (4.0 - dn) / 8.0))
+            return base + np.where(np.abs(dn) < 15.0, 20.0, 0.0)
+
+        f = hooked(features([[(0.0, -30.0), (0.0, 30.0)]], ["residential"], flags=[(0, "is_tunnel")]),
+                   hill_cliff)
+        self.assertEqual([k for _, _, k in roads.level_ranges(f, 0)], ["tunnel"])
 
 
 class GapTest(unittest.TestCase):

@@ -57,6 +57,9 @@ class RegionStyleTest(unittest.TestCase):
         self.assertEqual(bld.region_style(46.59, 7.91).name, "alpine")
         self.assertEqual(bld.region_style(52.37, 4.90).name, "europe_north")
         self.assertEqual(bld.region_style(40.42, -3.70).name, "mediterranean")
+        self.assertEqual(bld.region_style(42.83, -8.62).name, "atlantic_iberia")  # Firmistáns / Galicia
+        self.assertEqual(bld.region_style(43.36, -8.41).name, "atlantic_iberia")  # A Coruña
+        self.assertEqual(bld.region_style(41.15, -8.61).name, "mediterranean", "Porto stays Med box edge")
         self.assertEqual(bld.region_style(19.43, -99.13).name, "latin_america")
         self.assertEqual(bld.region_style(35.66, 139.70).name, "east_asia")
         self.assertEqual(bld.region_style(-33.87, 151.21).name, "oceania")
@@ -113,6 +116,16 @@ class RegionStyleTest(unittest.TestCase):
         self.assertGreater(sum(h.roof == "flat" for h in lat), 0.5 * len(lat))
         self.assertTrue(any(h.wall and h.wall.startswith(bld.STUCCO) and int(h.wall.split("|")[1]) >= 5 for h in lat),
                         "painted walls")
+
+    def test_atlantic_iberia_houses(self):
+        """Galicia: pitched slate/tile, granite/stucco — not Mediterranean flat terraces (Firmistáns 2026-11-25)."""
+        hs = self.houses(42.8294, -8.6174)
+        pitched = [h for h in hs if h.roof != "flat"]
+        self.assertGreater(len(pitched), 0.85 * len(hs), "almost all pitched roofs")
+        self.assertTrue(all(h.pitch == 32.0 for h in hs))
+        mats = {h.roof_mat.split("|")[0] for h in pitched}
+        self.assertTrue(mats <= {bld.ROOF_TILES, bld.ROOF_SLATE_DARK, bld.ROOF_SLATE})
+        self.assertFalse(any(h.porch for h in hs))
 
     def test_attached_old_town_roofs(self):
         """Terraced houses: flat in Baltimore, mostly gabled in Amsterdam."""
@@ -2838,6 +2851,35 @@ class CanopyTest(unittest.TestCase):
         ring = np.array([[0, 0], [6, 0], [6, 5], [0, 5]], float)
         self.assertAlmostEqual(bld.plan(ring, {"class": "carport"}, 0, 39.2, -76.6).height, bld.CANOPY_H["carport"])
         self.assertAlmostEqual(bld.plan(ring, {"class": "roof", "height": 7.0}, 0, 39.2, -76.6).height, 7.0)
+
+    def test_amenity_fuel_tags_are_a_canopy(self):
+        self.assertTrue(bld._fuel_canopy_tags({"amenity": "fuel"}, "yes", 3.0))
+        self.assertTrue(bld._fuel_canopy_tags({"amenity": "fuel", "brand:wikidata": "Q174747"}, "roof", 3.0))
+        self.assertFalse(bld._fuel_canopy_tags({"amenity": "fuel"}, "apartments", 21.0))
+        self.assertFalse(bld._fuel_canopy_tags({}, "yes", 3.0))
+
+
+class FuelLotTwinTest(unittest.TestCase):
+    """A cadastral building=yes under an amenity=fuel roof is dropped (Lugo Repsol)."""
+
+    def test_solid_lot_under_fuel_roof_is_dropped(self):
+        import geodesy
+        f = geodesy.EnuFrame(43.012, -7.562)
+        # canopy 20x15, lot almost the same
+        def ring(x, y, w, d):
+            e = np.array([x, x + w, x + w, x, x], float)
+            n = np.array([y, y, y + d, y + d, y], float)
+            la, lo, _ = f.enu_to_geodetic(e, n, 0.0)
+            return np.stack([lo, la], 1)
+        feats = Feats(["roof", "lot"], [ring(10, 10, 20, 15), ring(9, 9, 22, 17)],
+                      **{"class": ["roof", "yes"], "height": [3.0, np.nan],
+                         "tags": ['{"amenity":"fuel","brand":"Repsol"}', "{}"]})
+        items = bld.tile_buildings(f, 0, 0, 256, 256, [feats],
+                                   lambda la, lo: np.zeros(np.shape(la)))
+        classes = [s.cls for s, _a, _b in items]
+        self.assertIn("roof", classes)
+        self.assertNotIn("yes", classes)
+        self.assertEqual(len(items), 1)
 
 
 class TileRoofAttrsTest(unittest.TestCase):

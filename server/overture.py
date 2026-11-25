@@ -205,16 +205,19 @@ LAYERS = {
                          "subclass": ("subclass_rules", "value", "text")}),
     "connectors": dict(theme="transportation", type="connector", clip=False, cols=_SRC,
                        text=("src_dataset", "src_record")),
+    # tags: OSM source_tags (barrier=city_wall / historic=citywalls: citywalls.py, buildings.plan fortifications;
+    # LAYER_VERSIONS buildings 1). Without them a city-wall multipolygon looked like any other building or was
+    # dropped on OSM layer=-1 (Lugo's Muralla, 2026-11-18).
     "buildings": dict(theme="buildings", type="building", clip=False,
                       cols=f"subtype, class, {_NAME}, {_SRC}, height, min_height, num_floors, "
                            "num_floors_underground, min_floor, level, is_underground, has_parts, roof_shape, "
                            "roof_height, roof_direction, roof_orientation, roof_material, roof_color, "
-                           "facade_material, facade_color, "
+                           "facade_material, facade_color, {_TAGS}, "
                            "COALESCE(list_filter(sources, lambda s: s.property = '/properties/height')[1].dataset, "
                            "CASE WHEN height IS NOT NULL THEN sources[1].dataset END) AS height_src",
                       text=("subtype", "class", "name", "src_dataset", "src_record", "roof_shape",
                             "roof_orientation", "roof_material", "roof_color", "facade_material",
-                            "facade_color", "height_src"),
+                            "facade_color", "height_src", "tags"),
                       float=("height", "min_height", "num_floors", "num_floors_underground", "min_floor",
                              "level", "roof_height", "roof_direction"),
                       bool=("is_underground", "has_parts")),

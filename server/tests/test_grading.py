@@ -17,6 +17,51 @@ import roads  # noqa: E402
 from test_roads import features, rules, LAT, LON, FRAME  # noqa: E402
 
 
+class SoftGradeTest(unittest.TestCase):
+    """DEM cliffs on built roads become driveable ramps (Lugo Carril das Flores); mountain roads keep theirs."""
+
+    def test_heal_cliff_equalises_portal_cotas_through_a_steep_run(self):
+        z = np.zeros(40)
+        z[18:22] = np.linspace(0.0, -8.0, 4)   # ~133 % over 6 m
+        z[22:] = -8.0
+        out = grading.heal_cliff_profile(z, 2.0, 0.40, 0.15)
+        self.assertAlmostEqual(float(out[0]), 0.0)
+        self.assertAlmostEqual(float(out[-1]), -8.0)
+        self.assertLessEqual(float(np.max(np.abs(np.diff(out)))) / 2.0, 0.15 + 1e-9)
+
+    def test_a_cliff_becomes_a_ramp_within_gmax(self):
+        z = np.zeros(40)
+        z[20:] = -10.0          # 10 m drop in one sample (~500 %)
+        out = grading.soft_grade_profile(z, 2.0, 0.15)
+        self.assertAlmostEqual(float(out[0]), 0.0)
+        self.assertAlmostEqual(float(out[-1]), -10.0)
+        self.assertLessEqual(float(np.max(np.abs(np.diff(out)))) / 2.0, 0.15 + 1e-9)
+
+    def test_a_gentle_grade_is_untouched(self):
+        s = np.arange(0, 100, 2.0)
+        z = 0.05 * s
+        self.assertTrue(np.allclose(grading.soft_grade_profile(z, 2.0, 0.15), z))
+
+    def test_plan_softens_a_residential_cliff(self):
+        s = np.arange(0, 120, grading.PROFILE_STEP)
+        z = np.where(s < 60.0, 100.0, 90.0)     # 10 m cliff mid-road
+        xy = np.stack([s, np.zeros(len(s))], axis=1)
+        plan = grading._plan(xy, z, roads.Spec(7.0, "paved", True, "residential"))
+        grades = np.abs(np.diff(plan.z)) / np.maximum(np.linalg.norm(np.diff(plan.xy, axis=0), axis=1), 1e-9)
+        self.assertLessEqual(float(np.max(grades)), grading.SOFT_GRADE["residential"] + 0.02)
+
+    def test_mountain_pass_skips_soft_grade(self):
+        s = np.arange(0, 120, grading.PROFILE_STEP)
+        z = np.where(s < 60.0, 100.0, 80.0)
+        xy = np.stack([s, np.zeros(len(s))], axis=1)
+        sp = roads.Spec(6.0, "paved", False, "secondary", mountain=True)
+        with unittest.mock.patch.object(grading, "SOFT_GRADE_ON", True):
+            a = grading._plan(xy, z, sp).z.copy()
+        with unittest.mock.patch.object(grading, "SOFT_GRADE_ON", False):
+            b = grading._plan(xy, z, sp).z.copy()
+        self.assertTrue(np.allclose(a, b), "a pass road's natural grade is not capped")
+
+
 class ProfileTest(unittest.TestCase):
     def test_smoothing_keeps_grades_removes_bumps(self):
         s = np.arange(0, 400, 2.0)

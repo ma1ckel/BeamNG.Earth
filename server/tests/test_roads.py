@@ -724,6 +724,22 @@ class BuildTileTest(unittest.TestCase):
         self.assertIsNone(sp[2], "nor one without pavements")
         self.assertNotIn("cycleway", navgraph.DRIVE, "no AI traffic on it")
 
+    def test_a_pedestrian_street_is_paved_closed_to_cars(self):
+        # Lugo's intramuros streets (Rúa de Quiroga Ballesteros: highway=pedestrian, surface=paving_stones) were
+        # WorldCover lawn between the houses (the user's report 2026-11-18). footway / path stay out.
+        import navgraph
+        f = features([[(0, 0), (60, 0)], [(0, 20), (60, 20)], [(0, 40), (60, 40)]],
+                     ["pedestrian", "pedestrian", "footway"],
+                     surfaces=[(0, "paving_stones"), (1, "asphalt")])
+        sp = roads.road_specs(f, lambda la, lo: np.ones(np.shape(la), bool))
+        self.assertIsNotNone(sp[0], "a pedestrian street: drawn")
+        self.assertEqual(sp[0].kind, "cobble", "paving_stones")
+        self.assertFalse(roads.has_sidewalks(sp[0]), "the street is the pavement, no sidewalk bands")
+        self.assertIsNotNone(sp[1], "asphalt pedestrian street: drawn")
+        self.assertEqual(sp[1].kind, "paved")
+        self.assertIsNone(sp[2], "a footway: not a street")
+        self.assertNotIn("pedestrian", navgraph.DRIVE, "no AI traffic on it")
+
     def test_one_way_arms_stop_only_where_traffic_comes_in_across_all_of_it(self):
         # four one-way streets (the user's London report 2026-11-12, Berwick Street / D'Arblay Street): the arm whose
         # traffic leaves the junction gets no stop line, the one it comes in by one across its whole driving width

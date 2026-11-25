@@ -24,7 +24,7 @@ import dnp
 
 import cdae
 
-CURB_H = 0.15           # m above the road (US curbs: 0.15)
+CURB_H = 0.10           # m above the road (was 0.15 US; 0.10 clears BeamNG bumpers on granite kerbs, user 2026-11-18)
 SINK = 0.10             # m the faces reach below the road / ground
 BACK_RUN = 2.0          # the slab's back falls to the ground at 1:2, not straight down: the ground behind a sidewalk is
                         # graded at road level (grading.SIDEWALK_MARGIN_M), so a vertical back was a ~20 cm ledge that

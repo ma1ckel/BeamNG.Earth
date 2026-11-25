@@ -33,6 +33,32 @@ you want them: a mast, a monument, a building of your town nobody has uploaded y
    visited before are built again: the server's caches know the catalog and its files.
 
 Procedural buildings whose footprint lies under the model are left out, so they do not poke through it.
+Historic city walls drawn from the map (`citywalls.py`) are cut the same way under the model's outline, so a
+detailed Muralla mesh does not sit inside a second procedural curtain.
+
+## Example: Muralla romana de Lugo
+
+Mapped city walls already appear worldwide as procedural stone curtains (height and `wall:thickness` from
+OpenStreetMap). For a photoreal stand-in of Lugo's Roman walls ([relation 1225220](https://www.openstreetmap.org/relation/1225220)):
+
+1. Obtain or author a `.glb` (or binary `.stl`) under a licence you can use (CC0 or CC BY 4.0 if you will share it).
+   Keep the mesh in metres; the whole ring is about 2 km around — stay under the server's ~1000 m model-width
+   limit, or split into sections if needed.
+2. Put the file in `temp\beamngEarth\threedmr_cache\` and add an entry to `local_models.json` there, for example:
+
+   ```json
+   {
+     "file": "muralla_lugo.glb",
+     "lat": 43.01144,
+     "lon": -7.55782,
+     "title": "Muralla romana de Lugo"
+   }
+   ```
+
+   Use the ring's centre (or a point that matches how the model was authored). Drive away and back so the tile
+   rebuilds; procedural wall segments under the model are suppressed.
+3. To share it with every player: upload to [3dmr.eu](https://3dmr.eu) and tag the OSM relation with
+   `3dmr=<id>` (same as any other landmark below).
 
 ## Sharing a model with everyone
 

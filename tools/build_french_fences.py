@@ -11,7 +11,7 @@ from build_rail_crossing_props import Mesh, write_dae
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
-from fences import FR_HEIGHTS, PANEL_M  # noqa: E402
+from fences import FR_HEIGHTS, GL_THICK_HALF_M, PANEL_M  # noqa: E402
 
 VFS = "/levels/beamng_earth/art/shapes/beamngEarth"
 OUT = ROOT / "mod/beamng_earth" / VFS.lstrip("/") / "fr_fences"
@@ -27,6 +27,12 @@ COLOURS = {
     "anthracite": ((.18, .20, .21), None, .35),
     "wood": ((.67, .51, .42), "wood", 0.),
     "white": ((.85, .85, .81), None, 0.),
+    # Galician cierres
+    "concrete": ((.70, .69, .66), None, 0.),          # weathered plinth / posts
+    "block": ((.64, .64, .62), "stone", 0.),           # unplastered concrete blocks
+    "ochre_stone": ((.78, .68, .52), "stone", 0.),     # Galician schist / dry-stone
+    "green_wire": ((.18, .38, .22), None, .40),        # plastic-coated green mesh
+    "green_metal": ((.12, .28, .16), None, .50),       # green tubular posts / clamps
 }
 
 
@@ -55,9 +61,82 @@ def rail(mesh, name, a, b, radius):
     box(mesh, name, *centre, length / 2, radius, radius, (axis, across, normal))
 
 
+def panel_gl_chain(far=False):
+    """Thin Galician cierre: low concrete plinth + square posts + green chain-link."""
+    mesh = Mesh()
+    h = FR_HEIGHTS["gl_chain"]
+    plinth = 0.45
+    # Low weathered concrete wall (~15 cm thick).
+    box(mesh, "concrete", 0., 0., plinth / 2, HALF, .08, plinth / 2)
+    box(mesh, "concrete", 0., 0., plinth - .02, HALF, .095, .02)
+    # Square concrete posts at the panel ends.
+    for x in (-HALF + .05, HALF - .05):
+        box(mesh, "concrete", x, 0., h / 2, .05, .05, h / 2)
+    width = HALF - .12
+    # Three tension wires + diagonal green chain-link.
+    for z in (plinth + .05, (plinth + h) / 2, h - .08):
+        box(mesh, "green_wire", 0., 0., z, width, .008, .008)
+    height = h - plinth - .12
+    step = .28 if far else .16
+    for side in (-1., 1.):
+        for start in np.arange(-width - height, width, step):
+            lo, hi = max(start, -width), min(start + height, width)
+            if hi - lo > .05:
+                rail(mesh, "green_wire", (side * lo, .0, plinth + lo - start),
+                     (side * hi, .0, plinth + hi - start), .009 if far else .005)
+    return mesh
+
+
+def panel_gl_hercules(far=False):
+    """Medium Galician cierre: dry-stone base + green welded Hércules panels on posts."""
+    mesh = Mesh()
+    h = FR_HEIGHTS["gl_hercules"]
+    base = 0.90
+    # Dry-stone / schist base (~25–28 cm thick) with a flat cap.
+    box(mesh, "ochre_stone", 0., 0., base / 2 - .02, HALF, .14, base / 2)
+    box(mesh, "ochre_stone", 0., 0., base - .03, HALF, .16, .03)
+    # Green tubular posts from the stone up.
+    for x in (-HALF + .05, HALF - .05):
+        mesh.cylinder(material("green_metal"), x, 0., base - .02, h, .028, caps=True)
+        box(mesh, "green_metal", x, 0., h - .02, .035, .035, .02)
+    width = HALF - .12
+    mesh_bot, mesh_top = base + .04, h - .04
+    # Three horizontal V-folds (rigidity) + vertical wires.
+    for z in (mesh_bot + .02, (mesh_bot + mesh_top) / 2, mesh_top - .02):
+        box(mesh, "green_wire", 0., 0., z, width, .012, .018)
+    count = 10 if far else 18
+    for x in np.linspace(-width + .03, width - .03, count):
+        box(mesh, "green_wire", x, 0., (mesh_bot + mesh_top) / 2, .006, .006, (mesh_top - mesh_bot) / 2)
+    return mesh
+
+
+def panel_gl_block(far=False):
+    """Thick Galician cierre: unplastered concrete-block wall + taller pillars."""
+    mesh = Mesh()
+    h = FR_HEIGHTS["gl_block"]
+    wall_h = 1.70
+    # ~20 cm thick block wall (half-Y .10).
+    box(mesh, "block", 0., 0., wall_h / 2, HALF - .08, .10, wall_h / 2)
+    # Taller cast pillars at the panel ends (stand ~25 cm above the wall).
+    for x in (-HALF + .08, HALF - .08):
+        box(mesh, "concrete", x, 0., h / 2, .10, .12, h / 2)
+        box(mesh, "concrete", x, 0., h - .03, .11, .13, .03)
+    if not far:
+        # Mortar splash / course lines (subtle horizontal bands).
+        for z in np.linspace(0.22, wall_h - .15, 5):
+            box(mesh, "concrete", 0., .105, z, HALF - .10, .004, .012)
+    return mesh
+
+
 def panel(style, far=False):
     mesh = Mesh()
     h = FR_HEIGHTS[style]
+    if style == "gl_chain":
+        return panel_gl_chain(far)
+    if style == "gl_hercules":
+        return panel_gl_hercules(far)
+    if style == "gl_block":
+        return panel_gl_block(far)
     if style in {"limestone", "dark_stone"}:
         box(mesh, style, 0., 0., h / 2 - .035, HALF, .135, h / 2 - .015)
         box(mesh, style, 0., 0., h - .027, HALF, .16, .027)
@@ -99,6 +178,30 @@ def panel(style, far=False):
     return mesh
 
 
+def gate_wood(far=False):
+    """1.0 m wide x 1.5 m tall wood picket pedestrian gate (Firmistáns / site_fences)."""
+    mesh = Mesh()
+    half_w, h, base = 0.5, 1.5, 0.18
+    # Low curb + cap matching fr_fence_wood.
+    box(mesh, "render", 0., 0., base / 2 - .025, half_w, .11, base / 2 + .025)
+    box(mesh, "render", 0., 0., base - .015, half_w, .135, .025)
+    for x in (-half_w + .075, half_w - .075):
+        box(mesh, "wood", x, 0., (h - .06) / 2 - .03, .075, .14, h / 2)
+        box(mesh, "limestone", x, 0., h - .034, .092, .16, .034)
+    width = half_w - .12
+    for z in (base + .12, h - .19):
+        box(mesh, "wood", 0., .026, z, width, .024, .023)
+    count = 7 if far else 9
+    for x in np.linspace(-width + .05, width - .05, count):
+        top = h - .065 - .06 * (1 - abs(x) / max(width, 1e-6))
+        box(mesh, "wood", x, -.015, (base + top) / 2, .05, .022, (top - base) / 2)
+    if not far:
+        # Simple latch / handle on the south-facing face (street side).
+        box(mesh, "anthracite", 0.18, -0.05, 0.95, 0.04, 0.02, 0.015)
+        box(mesh, "anthracite", 0.22, -0.07, 0.95, 0.015, 0.04, 0.015)
+    return mesh
+
+
 def build():
     OUT.mkdir(parents=True, exist_ok=True)
     materials = {}
@@ -117,9 +220,18 @@ def build():
         group = f"fr_fence_{style}"
         name = "bne_" + group
         collision = Mesh()
-        box(collision, "render", 0., 0., height / 2, HALF, .10, height / 2)
+        half_y = GL_THICK_HALF_M.get(style, .10)
+        box(collision, "render", 0., 0., height / 2, HALF, half_y, height / 2)
         write_dae(OUT / f"{name}.dae", name, [(48, panel(style)), (2, panel(style, True))], collision)
         lua.append(f"  {group} = {{ '{VFS}/fr_fences/{name}', {height:g} }},")
+    # Pedestrian gate used by site_fences (not a mapped French style).
+    gate_h = 1.5
+    gate_name = "bne_fr_gate_wood"
+    gate_col = Mesh()
+    box(gate_col, "render", 0., 0., gate_h / 2, 0.5, .10, gate_h / 2)
+    write_dae(OUT / f"{gate_name}.dae", gate_name,
+              [(48, gate_wood()), (2, gate_wood(True))], gate_col)
+    lua.append(f"  fr_gate_wood = {{ '{VFS}/fr_fences/{gate_name}', {gate_h:g} }},")
     CATALOG.write_text("\n".join([*lua, "}", ""]), encoding="utf-8")
 
 

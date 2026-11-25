@@ -2514,18 +2514,170 @@ def _retaining_walls(walls, origin, P, T, UV, M, nv):
     return nv
 
 
-def tunnel(chunks, origin, walls=()):
+GATE_ARCH_N = 10            # samples along the segmental soffit
+GATE_PILLAR_M = 0.45        # m quoin along the span (clear opening ≈ abutment gap; Aguirre 10 m)
+GATE_PILLAR_FRAC = 0.06
+GATE_RISE = 0.35            # soffit rise / half-span (flattened elliptical look: Odoario)
+# pedestrian portas (Porta de Santiago ~4.5 m, Porta Falsa ~3 m) must still get an arch — do not require a
+# carriageway-sized span (user 2026-11-19: Santiago cut open with no gate mesh)
+GATE_MIN_SPAN_M = 2.5
+GATE_MIN_OPEN_M = 1.6
+
+
+def _city_gates(gates, origin, P, T, UV, M, nv):
+    """Arched city-wall portas (citywalls portas_out): a pier at each abutment using that cheek's wall normal
+    (toward_a / toward_b), a segmental arch with interpolated normals spanning the gap. Stone mat 2. Returns the
+    new vertex count."""
+    origin = np.asarray(origin, np.float64)[:3]
+    for g in gates:
+        a = np.asarray(g["a"], np.float64)[:2]
+        b = np.asarray(g["b"], np.float64)[:2]
+        along = b - a
+        span = float(dnp.hypot(*along))
+        if span < GATE_MIN_SPAN_M:
+            continue
+        along = along / span
+        ta = np.asarray(g.get("toward_a", g["toward"]), np.float64)[:2]
+        tb = np.asarray(g.get("toward_b", g["toward"]), np.float64)[:2]
+        ta = ta / max(float(dnp.hypot(*ta)), 1e-9)
+        tb = tb / max(float(dnp.hypot(*tb)), 1e-9)
+        if float(dnp.dot(ta, tb)) < 0:
+            tb = -tb
+        thick = float(g.get("thick", 4.0))
+        foot = float(g["foot"])
+        top = float(g["top"])
+        clear = float(g.get("clear_h", 4.5))
+        clear = min(clear, max(2.5, top - foot - 1.5))
+        # shallow quoins: surveyed clear width = abutment gap − 2×quoin (Aguirre 10 m, San Pedro 3.7 m)
+        pier = min(GATE_PILLAR_M, max(0.2, 0.5 * (span - GATE_MIN_OPEN_M)))
+        open_w = span - 2.0 * pier
+        if open_w < GATE_MIN_OPEN_M:
+            continue
+        half = 0.5 * open_w
+        rise = GATE_RISE * half
+        spring = foot + clear - rise
+        if spring <= foot + 1.0:
+            spring = foot + max(2.0, 0.55 * (top - foot))
+
+        def frame(s):
+            """(origin xy, toward) at distance s along the chord from a; toward lerps abutment normals."""
+            t = float(np.clip(s / span, 0.0, 1.0))
+            tw = (1.0 - t) * ta + t * tb
+            tw = tw / max(float(dnp.hypot(*tw)), 1e-9)
+            return a + along * s, tw
+
+        def world(s, n, z):
+            o, tw = frame(s)
+            return np.array([o[0] + tw[0] * n, o[1] + tw[1] * n, z], np.float64) - origin
+
+        n0, n1 = -0.5 * thick, 0.5 * thick
+        # piers use each cheek's own normal (no single-frame box fighting the curtain — Porta Nova, user 2026-11-19)
+        for s0, s1, tw in ((0.0, pier, ta), (span - pier, span, tb)):
+            def wlocal(s, n, z, tw=tw):
+                o = a + along * s
+                return np.array([o[0] + tw[0] * n, o[1] + tw[1] * n, z], np.float64) - origin
+            corners = [wlocal(s, n, z)
+                       for s, n, z in ((s0, n0, foot), (s1, n0, foot), (s1, n1, foot), (s0, n1, foot),
+                                       (s0, n0, top), (s1, n0, top), (s1, n1, top), (s0, n1, top))]
+            nv = _gate_box(P, T, UV, M, nv, corners)
+
+        r = (half * half + rise * rise) / (2.0 * rise) if rise > 1e-6 else half
+        ring_t = min(0.9, max(0.45, top - (spring + rise) - 0.15))
+        ts = np.linspace(-1.0, 1.0, GATE_ARCH_N)
+        soffit, extrados = [], []
+        for t in ts:
+            x = t * half
+            y_s = rise - r + np.sqrt(max(0.0, r * r - x * x))
+            soffit.append((pier + half + x, spring + y_s))
+            extrados.append((pier + half + x, min(top - 0.05, spring + y_s + ring_t)))
+        for n_sign, n in ((1.0, n1), (-1.0, n0)):
+            bot = np.array([world(s, n, z) for s, z in soffit])
+            top_ = np.array([world(s, n, z) for s, z in extrados])
+            P.append(np.concatenate([bot, top_]))
+            s_uv = np.linspace(0.0, span, GATE_ARCH_N)
+            UV.append(np.column_stack((np.concatenate([s_uv, s_uv]) / STONE_UV_M,
+                                       np.concatenate([np.zeros(GATE_ARCH_N),
+                                                       np.full(GATE_ARCH_N, ring_t)]) / STONE_UV_M)))
+            i = np.arange(GATE_ARCH_N - 1)
+            A, A1, B, B1 = nv + i, nv + i + 1, nv + GATE_ARCH_N + i, nv + GATE_ARCH_N + i + 1
+            tri = np.concatenate([np.stack([A, B, B1], 1), np.stack([A, B1, A1], 1)])
+            mid_tw = 0.5 * (ta + tb)
+            look = np.array([n_sign * mid_tw[0], n_sign * mid_tw[1], 0.0])
+            pts = np.concatenate([bot, top_])
+            nrm = np.cross(pts[tri[:, 1] - nv] - pts[tri[:, 0] - nv],
+                           pts[tri[:, 2] - nv] - pts[tri[:, 0] - nv])
+            flip = (nrm * look).sum(1) < 0
+            tri[flip] = tri[flip][:, ::-1]
+            T.append(tri)
+            M.append(2)
+            nv += 2 * GATE_ARCH_N
+        for pts_s, z_sign in ((soffit, -1.0), (extrados, 1.0)):
+            lo = np.array([world(s, n0, z) for s, z in pts_s])
+            hi = np.array([world(s, n1, z) for s, z in pts_s])
+            P.append(np.concatenate([lo, hi]))
+            s_uv = np.linspace(0.0, span, GATE_ARCH_N)
+            UV.append(np.column_stack((np.concatenate([s_uv, s_uv]) / STONE_UV_M,
+                                       np.concatenate([np.zeros(GATE_ARCH_N),
+                                                       np.full(GATE_ARCH_N, thick)]) / STONE_UV_M)))
+            i = np.arange(GATE_ARCH_N - 1)
+            A, A1, B, B1 = nv + i, nv + i + 1, nv + GATE_ARCH_N + i, nv + GATE_ARCH_N + i + 1
+            tri = np.concatenate([np.stack([A, B, B1], 1), np.stack([A, B1, A1], 1)])
+            pts = np.concatenate([lo, hi])
+            nrm = np.cross(pts[tri[:, 1] - nv] - pts[tri[:, 0] - nv],
+                           pts[tri[:, 2] - nv] - pts[tri[:, 0] - nv])
+            look = np.array([0.0, 0.0, z_sign])
+            flip = (nrm * look).sum(1) < 0
+            tri[flip] = tri[flip][:, ::-1]
+            T.append(tri)
+            M.append(2)
+            nv += 2 * GATE_ARCH_N
+        if top > spring + rise + 0.2:
+            s0, s1 = pier, span - pier
+            z0, z1 = spring + rise, top
+            corners = [world(s, n, z)
+                       for s, n, z in ((s0, n0, z0), (s1, n0, z0), (s1, n1, z0), (s0, n1, z0),
+                                       (s0, n0, z1), (s1, n0, z1), (s1, n1, z1), (s0, n1, z1))]
+            nv = _gate_box(P, T, UV, M, nv, corners)
+    return nv
+
+
+def _gate_box(P, T, UV, M, nv, corners):
+    """Axis-aligned (in span/depth/up) box from 8 corners (s0n0z0, s1n0z0, s1n1z0, s0n1z0, then tops). Stone mat 2."""
+    q = np.asarray(corners, np.float64).reshape(8, 3)
+    faces = ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))
+    for face in faces:
+        pts = q[list(face)]
+        P.append(pts)
+        e1, e2 = pts[1] - pts[0], pts[3] - pts[0]
+        l1, l2 = max(float(np.linalg.norm(e1)), 1e-9), max(float(np.linalg.norm(e2)), 1e-9)
+        UV.append(np.column_stack((((pts - pts[0]) * e1).sum(1) / (STONE_UV_M * l1),
+                                   ((pts - pts[0]) * e2).sum(1) / (STONE_UV_M * l2))))
+        tri = np.array([[0, 1, 2], [0, 2, 3]], np.int64) + nv
+        nrm = np.cross(pts[1] - pts[0], pts[2] - pts[0])
+        ctr = q.mean(0)
+        if np.dot(nrm, pts.mean(0) - ctr) < 0:
+            tri = tri[:, ::-1]
+        T.append(tri)
+        M.append(2)
+        nv += 4
+    return nv
+
+
+def tunnel(chunks, origin, walls=(), gates=()):
     """The tunnels of a tile as one colliding mesh: around every "tunnel" chunk (its road surface: a deck, deck()
     makes its slab) a tube of concrete (TUNNEL_SIDE) faced inwards: shoulders, walls and a vault TUNNEL_H over the
-    floor; at a chunk end that is a portal ("portal") a face around the opening, seen from both sides. (positions,
-    tris, uvs, materials, tri material index) or None. Pure."""
+    floor; at a chunk end that is a portal ("portal") a face around the opening, seen from both sides. walls: retaining
+    / city-wall stone solids; gates: citywalls porta dicts as arched openings in the curtain (Lugo Porta do Bispo
+    Odoario). (positions, tris, uvs, materials, tri material index) or None. Pure."""
     tc = [c for c in chunks if c.get("tunnel") and not c.get("no_tube")]     # (twins: one tube_only round both)
     rb = [(r, c) for r, c in zip(ribbons(tc), tc) if r[5] is not None] if tc else []
-    if not rb and not walls:
+    if not rb and not walls and not gates:
         return None
     P, T, UV, M = [], [], [], []           # M: per T entry its material index (0 concrete, 1 lamps, 2 stone, 3 dark stone,
                                             # 4 soil)
     nv = _retaining_walls(walls, np.asarray(origin, np.float64), P, T, UV, M, 0) if walls else 0
+    if gates:
+        nv = _city_gates(gates, np.asarray(origin, np.float64), P, T, UV, M, nv)
     for (left, right, v, _, _, z), c in rb:
         # a piece ending at a tile edge reaches TUNNEL_OVERLAP past it: the next tile's piece meets it there without a
         # hairline of daylight (2026-10-17, inside Eisenhower)

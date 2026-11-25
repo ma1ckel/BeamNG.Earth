@@ -1280,6 +1280,9 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(missing, [])
         self.assertEqual(sorted(set(imagery_regional.REGIONAL) - set(imagery_regional.PLACE)), [])
         self.assertIn("Lower Saxony", nf.role_of("opendata.lgln.niedersachsen.de"))
+        self.assertEqual(nf.ROLES["tms-pnoa-ma.idee.es"].split(";")[0].strip(), "PNOA")
+        self.assertEqual(nf.role_of("tms-pnoa-ma.idee.es").split(";")[0].strip(), "PNOA")
+        self.assertIn("tms-pnoa-ma.idee.es", __import__("netstate").hosts())
         self.assertIsNone(nf.role_of("example.com"))
 
     def test_sources_md_names_every_source(self):

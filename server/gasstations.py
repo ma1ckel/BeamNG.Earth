@@ -39,6 +39,7 @@ FUEL_BRANDS = {
     "Q867662": "Esso", "Q1009104": "bft", "Q565594": "Eni", "Q377915": "Agip", "Q300147": "Avia", "Q568940": "JET",
     "Q2007561": "OIL!", "Q2121146": "Q1", "Q16998281": "Murco", "Q130223576": "EG On the Move",
     "Q1640290": "ENEOS",
+    "Q174747": "Repsol",        # (Lugo Ronda da Muralla and Spain's network: brand.wikidata on OSM amenity=fuel)
     # Sheetz: all 48 of its places around Pittsburgh are filed as gas stations, and one of its stores near Pittsburgh has
     # no canopy in any building data, so the convenience rule left it without pumps (the user, 2026-10-23: move it)
     "Q7492551": "Sheetz",
@@ -870,30 +871,153 @@ ITA_PUMP_XY = (2.25, 3.2)
 ITA_PUMPS = (_ITA + "pump_b.DAE", _ITA + "pump_c.DAE")
 ITA_SIGN = _ITA + "brandsign.DAE"
 ITA_KIT = dict(pump=(ITA_PUMPS[0],), dyaw=0.0, dz=0.0)
-ITA_SCALE = (0.6, 1.6)
+# min scale used to be 0.6: a narrow canopy (Lugo Repsol ~ forecourt depth) still stretched the awning past its
+# box and put built-in pillars in the lane (user 2026-11-18). Cap to the box; allow smaller halves.
+ITA_SCALE = (0.25, 1.6)
+
+
+def _italy_awning_pts(o, ul, v, side, sx, sy):
+    """Corner points of one Italy awning half (pillars sit on these): origin o, long axis ul, side ±1 along v."""
+    xs = (-ITA_HALF[0] * sx, ITA_HALF[0] * sx)
+    ye = side * ITA_HALF[1] * sy
+    return np.array([o + ul * x + v * y for x in xs for y in (0.0, ye)], np.float64)
+
+
+def _road_tangent(roads, p):
+    """Unit tangent of the nearest public-road centreline to p, or None."""
+    best = (np.inf, None)
+    for pts, _ in roads:
+        if len(pts) < 2:
+            continue
+        a, b = pts[:-1], pts[1:]
+        d = b - a
+        L2 = np.maximum((d * d).sum(1), 1e-12)
+        t = np.clip(((p - a) * d).sum(1) / L2, 0.0, 1.0)
+        q = a + d * t[:, None]
+        dist = dnp.hypot(*(q - p).T)
+        i = int(np.argmin(dist))
+        if dist[i] < best[0]:
+            tang = d[i] / max(float(dnp.hypot(*d[i])), 1e-12)
+            best = (float(dist[i]), tang)
+    return best[1]
+
+
+def _canopy_obox(ring, roads):
+    """Oriented box of a canopy stood back from public roads (_off_the_sidewalk), its along-street axis the nearer of
+    the footprint's principal axes to the road tangent (Italy pump rows with the street). Irregular / L-shaped roofs
+    at a bend use _italy_scan_canopy instead (Lugo Repsol, user 2026-11-19)."""
+    ring = _off_the_sidewalk(ring, roads) if roads else ring
+    c, u, hl, hw = _obox(ring)
+    tang = _road_tangent(roads, c) if roads else None
+    if tang is None:
+        return c, u, hl, hw
+    v = np.array([-u[1], u[0]])
+    if abs(float(dnp.dot(u, tang))) >= abs(float(dnp.dot(v, tang))):
+        along, ha, hb = u, hl, hw
+    else:
+        along, ha, hb = v, hw, hl
+    if float(dnp.dot(along, tang)) < 0:
+        along = -along
+    return c, along, ha, hb
+
+
+def _italy_scan_canopy(st, ring, others, roads):
+    """Italy awning halves tiled along the nearest road through a mapped canopy. Origins follow the roof (not one
+    axis-aligned box): an L-shaped canopy at a bend (Lugo Repsol) only kept a tiny half from _canopy_obox, and
+    rotating that roof ~60° would put it into the carriageway (user 2026-11-19). v is left of the road tangent, same
+    yaw convention as _italy_site. None without a pump."""
+    import polygon
+    ring = np.asarray(ring, np.float64)[:, :2]
+    if len(ring) > 1 and np.allclose(ring[0], ring[-1]):
+        ring = ring[:-1]
+    if len(ring) < 3 or not roads:
+        return None
+    closed = np.vstack([ring, ring[:1]])
+    c0 = _centre(closed)
+    tang = _road_tangent(roads, c0)
+    if tang is None:
+        return None
+    ul = np.asarray(tang, np.float64)
+    ul = ul / max(float(dnp.hypot(*ul)), 1e-12)
+    v = np.array([-ul[1], ul[0]])                 # left of ul (_italy_site); side ±1 covers both ways
+    dt = (ring - c0) @ ul
+    dp = (ring - c0) @ v
+    t0, t1 = float(dt.min()), float(dt.max())
+    if t1 - t0 < 2.0:
+        return None
+    yaw = _yaw(ul)
+    cands = []
+    for t in np.linspace(t0 + 3.0, t1 - 3.0, max(3, int(round((t1 - t0) / 3.0)))):
+        mask = np.abs(dt - t) <= 7.0
+        if int(mask.sum()) >= 2:
+            p0 = 0.5 * (float(dp[mask].min()) + float(dp[mask].max()))
+        else:
+            p0 = 0.5 * (float(dp.min()) + float(dp.max()))
+        o = c0 + ul * t + v * p0
+        for side in (-1.0, 1.0):
+            best = None
+            for sy in (1.0, 0.85, 0.7, 0.55, 0.4, 0.3):
+                for sx in (1.0, 0.9, 0.8, 0.7, 0.55):
+                    pts = _italy_awning_pts(o, ul, v, side, sx, sy)
+                    if not _clear(pts, others, roads):
+                        continue
+                    inside = float(polygon.contains_points(closed, pts).mean())
+                    score = inside + 0.01 * sx * sy
+                    if best is None or score > best[0]:
+                        best = (score, inside, float(sx), float(sy), side, np.array(o, np.float64), float(t))
+            if best is not None and best[1] >= 0.25:
+                cands.append(best)
+    cands.sort(key=lambda c: c[0], reverse=True)
+    kept = []
+    for cand in cands:
+        if any(abs(cand[6] - k[6]) < 5.5 and cand[4] == k[4] for k in kept):
+            continue
+        kept.append(cand)
+    if not kept:
+        return None
+    props, areas = [], []
+    for j, (_sc, _ins, sx, sy, side, o, _t) in enumerate(kept):
+        props.append(dict(shape=ITA_AWNING, x=float(o[0]), y=float(o[1]), dz=0.0,
+                          yaw=(yaw if side < 0 else yaw + 180.0) % 360.0, scale=[sx, sy, 1.0], collide=True))
+        for i, ax in enumerate((-ITA_PUMP_XY[0], ITA_PUMP_XY[0])):
+            p = o + ul * (ax * sx) + v * (side * ITA_PUMP_XY[1] * sy)
+            _pump(props, areas, ITA_KIT, float(p[0]), float(p[1]), yaw, 0.0,
+                  shapes=(ITA_PUMPS[(j + i) % 2],))
+    q, _, _ = _nearest_on(roads, c0)
+    end = ul if q is None or float(dnp.matmul(q - c0, ul)) >= 0 else -ul
+    sign = c0 + end * (max(abs(t0), abs(t1)) + 2.5)
+    if _clear(np.array([sign]), others, roads):
+        props.append(dict(shape=ITA_SIGN, x=float(sign[0]), y=float(sign[1]), dz=0.0, yaw=yaw % 360.0,
+                          scale=[1.0, 1.0, 1.0], collide=True))
+    return Site(st, props, areas, ())
 
 
 def _italy_site(st, boxes, others, roads):
     """Italy's awning sections over each box (centre, long axis, half length, half width: a canopy's or the mapped
-    lanes'), 12 m each along it and stretched across it, two pumps under each half where they are clear of roads and
-    buildings, and the brand sign beside the end nearest a road; None without a pump."""
+    lanes'), 12 m each along it and stretched across it (never past the box), two pumps under each half whose
+    awning corners clear roads and buildings; an awning half whose corners are not clear is left out (its pillars
+    are built into the mesh — Lugo Ronda da Muralla, user 2026-11-18). Pumps sit under a cleared awning (no second
+    road/building clear: a cadastral lot twin used to block every pump and leave only the procedural roof —
+    user 2026-11-18). Brand sign beside the end nearest a road. None without a pump."""
     props, areas = [], []
     for c, ul, hl, hw in boxes:
         v = np.array([-ul[1], ul[0]])
         yaw = _yaw(ul)
         k = max(1, int(round(hl / ITA_HALF[0])))
         sx = float(np.clip(hl / k / ITA_HALF[0], *ITA_SCALE))
-        sy = float(np.clip(hw / ITA_HALF[1], *ITA_SCALE))
+        # never wider than the box (old min-scale 0.6 overhung narrow forecourts into the street)
+        sy = float(np.clip(hw / max(ITA_HALF[1], 1e-6), 0.05, ITA_SCALE[1]))
         for j in range(k):
             o = c + ul * ((2 * j + 1 - k) * hl / k)
             for side in (-1.0, 1.0):                # (the -y half as modelled, then the one turned to +y)
+                if not _clear(_italy_awning_pts(o, ul, v, side, sx, sy), others, roads):
+                    continue                    # pillars would stand on the carriageway / in a building
                 props.append(dict(shape=ITA_AWNING, x=float(o[0]), y=float(o[1]), dz=0.0,
                                   yaw=(yaw if side < 0 else yaw + 180.0) % 360.0, scale=[sx, sy, 1.0], collide=True))
                 for i, ax in enumerate((-ITA_PUMP_XY[0], ITA_PUMP_XY[0])):
                     p = o + ul * (ax * sx) + v * (side * ITA_PUMP_XY[1] * sy)
-                    if _clear(_area_pts(float(p[0]), float(p[1]), yaw), others, roads):
-                        _pump(props, areas, ITA_KIT, float(p[0]), float(p[1]), yaw, 0.0,
-                              shapes=(ITA_PUMPS[(j + i) % 2],))
+                    _pump(props, areas, ITA_KIT, float(p[0]), float(p[1]), yaw, 0.0,
+                          shapes=(ITA_PUMPS[(j + i) % 2],))
         q, _, _ = _nearest_on(roads, c) if len(roads) else (None, 0.0, -1)
         end = ul if q is None or float(dnp.matmul(q - c, ul)) >= 0 else -ul
         sign = c + end * (hl + 2.5)
@@ -1535,17 +1659,65 @@ def _one_building_site(st, blds, roads, service=(), style="default"):
              and float(dnp.hypot(*(_centre(o.ring) - c))) <= SHOP_SEARCH_M]
     shops = [s for s in shops if s[0] <= PAD_SHOP_LINK_M and not _across(c, _centre(s[2].ring), roads)]
     shop = min(shops, key=lambda s: s[:2])[2] if shops else None
+    lots = _lots_under([canopy], others)
+    lot_ids = {o.id for o in lots}
+    others = [o for o in others if o.id not in lot_ids]
+    clear = _forecourt_others(others, shop)
     if style == "europe":
-        site = _italy_site(st, [_obox(canopy.ring)], others, roads)
+        site = _italy_site(st, [_canopy_obox(canopy.ring, roads)], clear, roads)
     elif style == "us_east":
-        site = (_eca_site(st, _outline_lanes(canopy, 3, ECA_ROOF_STEP, ECA_MIN_GAP_M), others, roads)
-                or _lane_site(st, _outline_lanes(canopy), others, roads, PUMP_KIT))
+        site = (_eca_site(st, _outline_lanes(canopy, 3, ECA_ROOF_STEP, ECA_MIN_GAP_M), clear, roads)
+                or _lane_site(st, _outline_lanes(canopy), clear, roads, PUMP_KIT))
     else:
-        site = _lane_site(st, _outline_lanes(canopy), others, roads, PUMP_KIT)
+        site = _lane_site(st, _outline_lanes(canopy), clear, roads, PUMP_KIT)
     if site is not None:
-        site.drop_ids = (b.id,)
+        site.drop_ids = (b.id,) + tuple(o.id for o in lots)
         site.shop_id = shop.id if shop is not None else "bld:" + b.id
     return site
+
+
+def _overlap_share(a, b):
+    """Share of polygon a's area that lies inside b (sampled), or 0."""
+    import polygon
+    aa, bb = np.asarray(a, np.float64)[:, :2], np.asarray(b, np.float64)[:, :2]
+    xs = np.linspace(aa[:, 0].min(), aa[:, 0].max(), 8)
+    ys = np.linspace(aa[:, 1].min(), aa[:, 1].max(), 8)
+    grid = np.array([(x, y) for x in xs for y in ys])
+    inside = polygon.contains_points(np.vstack([aa, aa[:1]]), grid)
+    pts = grid[inside]
+    if len(pts) < 4:
+        return 0.0
+    return float(polygon.contains_points(np.vstack([bb, bb[:1]]), pts).mean())
+
+
+def _lots_under(canopies, others):
+    """Cadastral / solid lots mapped over or flush against a fuel canopy (building=yes under / beside amenity=fuel
+    roof). Left out of clearance and dropped with the canopy. Overlap ≥ 0.35, or an unclassed/yes pad touching the
+    canopy (gap ≤ BLD_CLEAR_M): Lugo Repsol's shop pick was the adjacent cadastral pad (overlap 0, gap 0) and blocked
+    every Italy awning, leaving only the procedural roof (user 2026-11-19)."""
+    lots = []
+    seen = set()
+    for c in canopies:
+        for o in others:
+            if o.id in seen or o.cls not in ("", "yes", "commercial", "retail"):
+                continue
+            if o.height is not None and np.isfinite(o.height) and o.height > ONE_BLD_MAX_H_M:
+                continue
+            if _area(o.ring) <= 0:
+                continue
+            share = _overlap_share(o.ring, c.ring)
+            if share >= 0.35 or (o.cls in ("", "yes") and _gap(o.ring, c.ring) <= BLD_CLEAR_M):
+                seen.add(o.id)
+                lots.append(o)
+    return lots
+
+
+def _forecourt_others(others, shop):
+    """Buildings that block pumps / awnings on the forecourt: lots already removed; the station's own shop is never an
+    obstacle (awnings sit in front of it — Lugo Repsol, user 2026-11-19)."""
+    if shop is None:
+        return others
+    return [b for b in others if b.id != shop.id]
 
 
 def _station_shop(st, blds, roads):
@@ -1598,25 +1770,36 @@ def _layout_core(st, blds, roads, service=(), style="default"):
         canopies = find_canopies(st, shop, blds, roads)
     drop = tuple(b.id for b in canopies)
     others = [b for b in blds if b not in canopies and b.id not in drop]     # (a lot's own outline too: _lot_canopy)
+    lots = _lots_under(canopies, others)
+    lot_ids = {o.id for o in lots}
+    others = [b for b in others if b.id not in lot_ids]
+    drop = tuple(dict.fromkeys((*drop, *(o.id for o in lots))))
+    clear = _forecourt_others(others, shop)
     kit = PUMP_KIT
     site = None
     lanes = find_lanes(shop, service) if len(service) else None
     if lanes is not None and canopies and not any(_under(lanes.centre, c) for c in canopies):
         lanes = None                            # (another lot's lanes: final review I2)
     if style == "europe":
-        boxes = [_lanes_box(lanes)] if lanes is not None else [_obox(c.ring) for c in canopies]
-        if boxes:
-            site = _italy_site(st, boxes, others, roads)
-        elif st.confirmed:
-            site = _pair_site(st, shop, blds, roads, ITA_KIT) or _pair_site(st, shop, blds, roads, ITA_KIT, at_pin=True)
+        # tile Italy awnings along the street through each mapped canopy (L-shaped roofs / bends); else one box
+        if lanes is not None:
+            site = _italy_site(st, [_lanes_box(lanes)], clear, roads)
+        elif canopies:
+            parts = [p for p in (_italy_scan_canopy(st, c.ring, clear, roads) for c in canopies) if p is not None]
+            if parts:
+                site = Site(st, [p for x in parts for p in x.props], [a for x in parts for a in x.areas], ())
+            else:
+                site = _italy_site(st, [_canopy_obox(c.ring, roads) for c in canopies], clear, roads)
+        if site is None and st.confirmed:
+            site = _pair_site(st, shop, clear, roads, ITA_KIT) or _pair_site(st, shop, clear, roads, ITA_KIT, at_pin=True)
         if site is not None:
             site.shop_id, site.drop_ids = shop.id, drop
         return site
     if style == "us_east":
-        lane_site = lambda ln: (_eca_site(st, ln, others, roads)        # noqa: E731
-                                or _lane_site(st, ln, others, roads, kit))
+        lane_site = lambda ln: (_eca_site(st, ln, clear, roads)        # noqa: E731
+                                or _lane_site(st, ln, clear, roads, kit))
     else:
-        lane_site = lambda ln: _lane_site(st, ln, others, roads, kit)   # noqa: E731
+        lane_site = lambda ln: _lane_site(st, ln, clear, roads, kit)   # noqa: E731
     if lanes is not None:
         site = lane_site(lanes)
     if site is None and canopies:
@@ -1625,11 +1808,10 @@ def _layout_core(st, blds, roads, service=(), style="default"):
         parts = [x for x in (lane_site(made_up(c)) for c in canopies) if x is not None]
         if parts:
             site = Site(st, [p for x in parts for p in x.props], [a for x in parts for a in x.areas], ())
+    if site is None and st.confirmed:
+        site = _pair_site(st, shop, clear, roads) or _pair_site(st, shop, clear, roads, at_pin=True)
     if site is not None:
         site.drop_ids = drop
-    if site is None and st.confirmed:
-        site = _pair_site(st, shop, blds, roads) or _pair_site(st, shop, blds, roads, at_pin=True)
-    if site is not None:
         site.shop_id = shop.id
     return site
 

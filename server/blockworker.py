@@ -1651,7 +1651,40 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         margin = streetfront.BUILT_FRONT_M + 2. if frontage_country else streetfront.CITY_FRONT_M + 2. if city else 2.
         rings = buildingsmod.near_rings(frame, tx, ty, _s.md, margin=margin, skip=skip)
         props[:] = furniture.off_buildings(props, rings)     # (no street tree in a house)
-        props.extend(buildingsmod.doors(items, lines, x0, y0, drives, infer_fences=frontage_country != "FR"))
+        import fences as fencesmod
+        galicia = fencesmod.in_galicia(frame.lat0, frame.lon0)
+        galicia_photo = None
+        if galicia:
+            cache_dir = getattr(_s.md, "cache_dir", None) or getattr(_s, "cache_dir", None)
+            if cache_dir is not None:
+                try:
+                    galicia_photo = streetfront.cached_photo(frame, box, cache_dir)
+                except Exception as ex:
+                    log.debug("galicia fence photo: tile %s_%s: %s", tx, ty, ex)
+        props.extend(buildingsmod.doors(
+            items, lines, x0, y0, drives,
+            infer_fences=(frontage_country != "FR") and not galicia,
+            galicia_fences=galicia, frame=frame, photo=galicia_photo))
+        if galicia and galicia_photo is not None:
+            try:
+                import galicia_perimeter
+                props.extend(galicia_perimeter.rows(
+                    items, lines, x0, y0, galicia_photo,
+                    lambda x, y: roadmeshmod.drawn_ground(
+                        frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)], q),
+                    frame=frame))
+            except Exception as ex:
+                log.debug("galicia_perimeter: tile %s_%s: %s", tx, ty, ex)
+        if galicia:
+            try:
+                import galicia_roadside
+                props.extend(galicia_roadside.rows(
+                    items, lines, x0, y0, galicia_photo,
+                    lambda x, y: roadmeshmod.drawn_ground(
+                        frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)], q),
+                    frame=frame))
+            except Exception as ex:
+                log.debug("galicia_roadside: tile %s_%s: %s", tx, ty, ex)
         props.extend(buildingsmod.toll_booth_rows(items, x0, y0))
         drives.extend(buildingsmod.garage_drives(items, lines, x0, y0))
         chunks += drives
@@ -1742,6 +1775,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_rows = guardrail_rows + _motesfri_rows(frame, cell_fn, near_roads, box, elev, urban, _s.widths, left_hand,
                                                      country, guardrail_rows, tx, ty, chunks, wide)
     guardrail_rows = guardrail_rows + _kantstolpe_rows(frame, near_roads, box, elev, country, guardrail_rows, tx, ty)
+    try:
+        import site_guardrails
+        guardrail_rows = guardrail_rows + site_guardrails.rows(frame, box, elev, roads=near_roads)
+    except Exception as ex:
+        log.warning("site_guardrails: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
     guardrail_rows = guardrail_rows + _sign_rows(frame, cell_fn, near_roads, nodes, box, elev, urban, _s.widths, left_hand,
                                                  country, tx, ty, wide)
     mark("medians")
@@ -1759,7 +1797,26 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         rwalls = rwalls + fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads)
     except Exception as ex:
         log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
-    P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
+    # bake 3dmr / local models before city walls so their suppression circles cut the procedural curtain
+    _entries, _radii = [], []
+    if buildings and _custom and out_dir and vfs_dir:
+        import buildings as buildingsmod
+        _entries, _radii, _boxes = buildingsmod.custom_models(frame, _custom, elev, out_dir, vfs_dir,
+                                                              road_ends=_bridge_ends, items=items,
+                                                              origin=(x0, y0))
+    city_gates = []
+    try:
+        import citywalls
+        cut_roads = list(near_roads)
+        try:
+            cut_roads.extend(citywalls.porta_cut_roads(frame, cell_fn, box))
+        except Exception as ex:
+            log.debug("city wall porta roads: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+        rwalls = rwalls + citywalls.walls(frame, infra_fn, box, elev, roads=cut_roads, suppress=_radii,
+                                          portas_out=city_gates)
+    except Exception as ex:
+        log.warning("city walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+    P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls, gates=city_gates)
     mark("tunnel_mesh")
     import railways
     rcells = [cell_fn(k) for k in roadsmod.cells_of_tile(frame, tx, ty, railways.REACH_M)]
@@ -1807,11 +1864,6 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     if buildings:
         import buildings as buildingsmod
         import oilwells
-        _radii = []
-        if _custom and out_dir and vfs_dir:
-            _entries, _radii, _boxes = buildingsmod.custom_models(frame, _custom, elev, out_dir, vfs_dir,
-                                                                  road_ends=_bridge_ends, items=items,
-                                                                  origin=(x0, y0))
         bld, _entries = buildingsmod.road_tile(frame, tx, ty, _s.md, elev, None, None, items, custom=_custom,
                                                out_dir=out_dir, vfs_dir=vfs_dir, entries=_entries, radii=_radii)
         mark("bld")
@@ -1832,6 +1884,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                      roads=near_roads, french=frontage_country == "FR"))
         except Exception as ex:
             log.warning("fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+        import site_fences
+        try:
+            props.extend(site_fences.rows(frame, box, elev, roads=near_roads))
+        except Exception as ex:
+            log.warning("site_fences: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import picnic
         land_fn = lambda key: _s.md.cell(key, layers=("land_use",), kind="demand").layers.get("land_use")
         bld_fn = lambda key: _s.md.cell(key, layers=("buildings",), kind="demand").layers.get("buildings")

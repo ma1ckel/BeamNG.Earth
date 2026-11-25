@@ -25,17 +25,30 @@ PHOTO_WIDTH_M = 5.5
 PAVER_SURFACES = {"pavers", "pavers_mixed", "slabs", "stone", "brick"}
 
 
+# Orthophoto fence detection (Galicia cierres, phase A): yes/no on the street front.
+FENCE_SCORE_YES = 0.48
+FENCE_SCORE_NO = 0.30
+FENCE_REACH_M = 12.0
+FENCE_STEP_M = 0.25
+
+
 class PhotoPaving:
     """Hard ground and vegetation signals from the cached regional orthophoto."""
 
     def __init__(self, rgb, x0, y0, size):
         self.x0, self.y0, self.size = x0, y0, size
+        self.rgb = np.asarray(rgb, dtype=np.uint8)
         r, g, b = np.asarray(rgb, dtype=np.int16).transpose(2, 0, 1)
         # Grey paved areas, excluding green vegetation, red roofs and deep shadows.
         self.mask = ((r + g + b >= 3 * 62) & (r + g + b <= 3 * 224) &
                      (np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b) <= 26) &
                      (2 * g - r - b <= 13))
         self.green = (g >= 38) & (g - r >= 6) & (2 * g - r - b >= 20)
+        # Luminance for dark fence / shadow valleys (0..255).
+        self.luma = ((r + g + b) / 3.0).astype(np.float32)
+        # Dry field / bare soil (Galician prado after harvest): brown, not green lawn.
+        self.bare = ((r + g + b >= 3 * 55) & (r + g + b <= 3 * 210) &
+                     (r >= g - 4) & (g >= b - 8) & (2 * g - r - b < 18) & ~self.green)
 
     def sample(self, mask, samples):
         rows, cols = mask.shape
@@ -44,11 +57,30 @@ class PhotoPaving:
         inside = (x >= 0) & (x < cols) & (y >= 0) & (y < rows)
         return mask[np.clip(y, 0, rows - 1), np.clip(x, 0, cols - 1)] & inside
 
+    def sample_float(self, field, samples):
+        """Sample a float raster the same way as sample() (out-of-bounds → NaN)."""
+        rows, cols = field.shape
+        x = np.floor((samples[..., 0] - self.x0) * cols / self.size).astype(int)
+        y = np.floor((self.y0 + self.size - samples[..., 1]) * rows / self.size).astype(int)
+        inside = (x >= 0) & (x < cols) & (y >= 0) & (y < rows)
+        out = field[np.clip(y, 0, rows - 1), np.clip(x, 0, cols - 1)].astype(np.float64)
+        return np.where(inside, out, np.nan)
+
     def _transects(self, mask, xy, outward, steps, half_width):
         tangent = np.c_[outward[:, 1], -outward[:, 0]]
         samples = xy[:, None, None, :] + steps[None, :, None, None] * outward[:, None, None, :]
         samples = samples + np.array([-half_width, 0., half_width])[None, None, :, None] * tangent[:, None, None, :]
         return self.sample(mask, samples).sum(axis=2)
+
+    def _luma_transects(self, xy, outward, steps, half_width):
+        """Mean luminance across a short cross-track strip at each step along outward."""
+        tangent = np.c_[outward[:, 1], -outward[:, 0]]
+        samples = xy[:, None, None, :] + steps[None, :, None, None] * outward[:, None, None, :]
+        samples = samples + np.array([-half_width, 0., half_width])[None, None, :, None] * tangent[:, None, None, :]
+        vals = self.sample_float(self.luma, samples)
+        with np.errstate(all="ignore"):
+            mean = np.nanmean(vals, axis=2)
+        return np.where(np.isfinite(mean), mean, np.nan)
 
     def depths(self, xy, outward):
         steps = np.arange(.5, PHOTO_WIDTH_M + .01, .5)
@@ -69,6 +101,123 @@ class PhotoPaving:
         a = strips[:, :1] * (1 - across) + strips[:, 1:2] * across
         b = strips[:, 3:] * (1 - across) + strips[:, 2:3] * across
         return self.sample(mask, a[:, :, None] * (1 - along) + b[:, :, None] * along).mean(axis=(1, 2))
+
+    def fence_score(self, xy, outward, reach_m=FENCE_REACH_M):
+        """0..1 score that a dark fence / lawn edge sits on the street front of each point.
+
+        xy (n, 2): points near the road edge; outward (n, 2): unit toward the house.
+        Combines a luminance valley (fence + shadow), a green/bare discontinuity, and a
+        nearby second dark band (cast shadow).
+        """
+        xy = np.asarray(xy, np.float64).reshape(-1, 2)
+        outward = np.asarray(outward, np.float64).reshape(-1, 2)
+        if len(xy) == 0:
+            return np.zeros(0)
+        steps = np.arange(FENCE_STEP_M, float(reach_m) + 1e-6, FENCE_STEP_M)
+        luma = self._luma_transects(xy, outward, steps, 0.35)
+        green = self._transects(self.green, xy, outward, steps, 0.45) >= 2
+        bare = self._transects(self.bare, xy, outward, steps, 0.45) >= 2
+        scores = np.zeros(len(xy), np.float64)
+        for i in range(len(xy)):
+            L = luma[i]
+            if not np.isfinite(L).any():
+                continue
+            # Dark valley: local minimum well below the local background.
+            valid = np.isfinite(L)
+            if valid.sum() < 4:
+                continue
+            Lv = L.copy()
+            fill = float(np.nanmedian(Lv))
+            Lv[~valid] = fill
+            # Smooth lightly so single-pixel noise is not a "fence".
+            ker = np.array([1., 2., 1.]) / 4.
+            sm = np.convolve(Lv, ker, mode="same")
+            j = int(np.argmin(sm[1:-1])) + 1
+            floor = float(sm[j])
+            # Background = brighter of the near-road and near-house shoulders.
+            left = float(np.median(sm[max(0, j - 6):j])) if j >= 2 else fill
+            right = float(np.median(sm[j + 1:min(len(sm), j + 7)])) if j + 2 <= len(sm) else fill
+            bg = max(left, right, fill)
+            drop = max(0.0, bg - floor)
+            # Absolute darkness of the valley also counts (charcoal fences on bright lawn/field).
+            dark = float(np.clip(max((drop - 8.0) / 36.0, (90.0 - floor) / 90.0 * 0.55), 0.0, 1.0))
+            # Adjacent second minimum within ~0.3–0.8 m (≈ 1–3 steps) → shadow band.
+            shadow = 0.0
+            for dj in (1, 2, 3):
+                for s in (j - dj, j + dj):
+                    if 1 <= s < len(sm) - 1 and sm[s] < bg - 8.0 and sm[s] <= sm[s - 1] and sm[s] <= sm[s + 1]:
+                        shadow = max(shadow, float(np.clip((bg - sm[s] - 8.0) / 32.0, 0.0, 1.0)))
+            # Lawn inside (toward house) vs bare/field outside (toward road), or reverse.
+            g_in = float(green[i, j:].mean()) if j < len(steps) else 0.0
+            g_out = float(green[i, :j].mean()) if j > 0 else 0.0
+            b_out = float(bare[i, :j].mean()) if j > 0 else 0.0
+            b_in = float(bare[i, j:].mean()) if j < len(steps) else 0.0
+            edge = float(np.clip(max(g_in - g_out, b_out - b_in, g_out - g_in) * 1.5, 0.0, 1.0))
+            scores[i] = float(np.clip(0.52 * dark + 0.30 * edge + 0.18 * shadow, 0.0, 1.0))
+        return scores
+
+
+def looks_like_road_paint(photo, centre, outward=None):
+    """True when the probe sits on asphalt / a white edge line, not a plot muro.
+
+    From nadir, PNOA edge markings are thin bright ribbons that look like concrete
+    walls. Reject anything that is mostly paved, or a bright band on pavement.
+    """
+    if photo is None or not hasattr(photo, "mask"):
+        return False
+    centre = np.asarray(centre, np.float64).reshape(2)
+    # On the carriageway itself.
+    if bool(photo.sample(photo.mask, centre.reshape(1, 2))[0]):
+        return True
+    if outward is None:
+        return False
+    outward = np.asarray(outward, np.float64).reshape(2)
+    n = float(np.hypot(*outward)) or 1.0
+    outward = outward / n
+    toward_road = -outward
+    # Sample from the probe toward the road: edge paint lives on paved pixels.
+    steps = np.array([0.0, 0.4, 0.8, 1.2, 1.6])
+    pts = centre[None, :] + steps[:, None] * toward_road[None, :]
+    paved = photo.sample(photo.mask, pts)
+    luma = photo.sample_float(photo.luma, pts)
+    paved_share = float(np.mean(paved))
+    bright = np.isfinite(luma) & (luma >= 145.0)
+    # White edge line: bright + paved around the curb.
+    if paved_share >= 0.4 and float(np.mean(bright)) >= 0.4:
+        return True
+    if paved_share >= 0.6:
+        return True
+    return False
+
+
+def has_street_fence(photo, centre, outward, depth=None):
+    """True / False / None: orthophoto says there is a cierre on this street front.
+
+    None: no photo, or the score is in the uncertain band (caller keeps the hash fallback).
+    centre (2,): point on the prospective fence line; outward: unit toward the house.
+    """
+    if photo is None or not hasattr(photo, "fence_score"):
+        return None
+    centre = np.asarray(centre, np.float64).reshape(2)
+    outward = np.asarray(outward, np.float64).reshape(2)
+    n = float(np.hypot(*outward)) or 1.0
+    outward = outward / n
+    # Road edge paint / asphalt must not count as a muro.
+    if looks_like_road_paint(photo, centre, outward):
+        return False
+    # Sample a short strip along the front (±2.5 m) so one noisy pixel does not decide.
+    tangent = np.array([outward[1], -outward[0]], np.float64)
+    pts = np.array([centre + tangent * t for t in (-2.5, -1.0, 0.0, 1.0, 2.5)])
+    outs = np.repeat(outward.reshape(1, 2), len(pts), axis=0)
+    reach = FENCE_REACH_M if depth is None else float(np.clip(depth + 2.0, 4.0, FENCE_REACH_M))
+    # Start a little toward the road so the valley is ahead along +outward.
+    pts = pts - outs * 1.2
+    score = float(np.median(photo.fence_score(pts, outs, reach_m=reach)))
+    if score >= FENCE_SCORE_YES:
+        return True
+    if score <= FENCE_SCORE_NO:
+        return False
+    return None
 
 
 @lru_cache(maxsize=6)
@@ -707,6 +856,8 @@ def tile(frame, box, features, walks, rings, items, carriageways, driveways, dri
             # An unclassified footprint is common even for an ordinary house.
             # Small single-storey flat-roofed outbuildings stay out of the candidate set.
             minimum = 42. if cls in UNTYPED and spec.roof == "flat" and spec.floors == 1 else 28.
+            # FR: regional yard panels. Galicia cierres run via buildings.doors(galicia_fences=True)
+            # so they work even when BNE_EU_ROAD_DETAILS is off.
             if (country == "FR" and props is not None and not spec.shop
                     and minimum <= abs(buildings._area2(ring)) / 2 <= 410.):
                 yards.append((spec, ring))

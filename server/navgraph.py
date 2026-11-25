@@ -675,6 +675,14 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
     # keep the edges with both ends in the window; z of their nodes from the ground
     inside = {nm for nm, (x, y) in pending.items() if abs(x - cx) <= window and abs(y - cy) <= window}
     edges = [e for e in edges if e[0] in inside and e[1] in inside]
+    # Site cuts (Firmistáns DP-0205 spur closed by the site guardrail): drop edges
+    # that cross the barrier so AI traffic cannot drive through it.
+    try:
+        import site_traffic
+        edges = site_traffic.cut_edges(frame, pending, edges, cx, cy, window)
+    except Exception as ex:
+        import logging
+        logging.getLogger("earthd.navgraph").warning("site_traffic: %s: %s", type(ex).__name__, ex)
     used = sorted({e[0] for e in edges} | {e[1] for e in edges})
     if used:
         X = np.array([pending[nm][0] for nm in used])

@@ -4,10 +4,13 @@ OpenStreetMap's barrier=fence with fence_type=chain_link, and barrier=wall with 
 barrier=noise_barrier), kept on the feature's class and in source_tags; stone walls (wall=dry_stone ...) as
 stone meshes (stone_walls). In France with PR #505's European road details on (streetfront.country_at_tile), the
 mapped fences, walls and hedges take regional panels and the stock shrub instead (french_rows), and yards get inferred
-boundaries (inferred_rows). Other fences and walls are left out. Straight stock panels along the line: West Coast USA's chain-link panel (s_chainlink_old, 2.04 m,
-origin at its forward end) and its concrete noise blocker (s_concrete_noiseblocker, 4 m along local +y,
-origin at one end). A panel is kept when its centre is in the tile, so a line split across tiles is not
-drawn twice.
+boundaries (inferred_rows). In Galicia (ES), residential yards get vernacular cierres (galicia_rows): thin green
+chain-link on a concrete plinth (gl_chain, often with a hedge behind), medium dry-stone + Hércules mesh
+(gl_hercules), or a thick concrete-block wall (gl_block) — hashed but biased by setback thickness. The Firmistáns
+43B wood muro stays on site_fences and is not overridden. Other fences and walls are left out. Straight stock
+panels along the line: West Coast USA's chain-link panel (s_chainlink_old, 2.04 m, origin at its forward end) and
+its concrete noise blocker (s_concrete_noiseblocker, 4 m along local +y, origin at one end). A panel is kept when
+its centre is in the tile, so a line split across tiles is not drawn twice.
 """
 import json
 import logging
@@ -60,7 +63,16 @@ HEDGE_CROWN_PER_M = 1.0
 HEDGE_ROAD_MARGIN_M = .15
 HEDGE_SHIFT_M = 2.5
 FR_HEIGHTS = {"limestone": .95, "dark_stone": .94, "brick": 1.05, "iron": 1.23, "mesh": 1.14,
-              "wood": 1.16, "slats": 1.12, "rails": 1.19}
+              "wood": 1.16, "slats": 1.12, "rails": 1.19,
+              # Galician property cierres (catalog height ≈ real height → Forest scale ~1).
+              # Thickness (mesh half-Y): gl_chain thin, gl_hercules medium, gl_block thick.
+              "gl_chain": 1.70,       # concrete plinth + posts + green chain-link (+ hedge behind)
+              "gl_hercules": 1.90,    # dry-stone base + green welded "Hércules" panels
+              "gl_block": 1.95}       # unplastered concrete-block wall + taller pillars
+# Half-thickness (m) of each Galician panel for collision / reality notes.
+GL_THICK_HALF_M = {"gl_chain": .08, "gl_hercules": .12, "gl_block": .12}
+# Galicia bbox (la0, lo0, la1, lo1) — vernacular cierres, not all of Spain.
+GALICIA_BOX = (41.75, -9.35, 43.85, -6.70)
 FR_PALETTES = {
     "alsace": ("wood", "mesh", "rails", "iron", "wood", "limestone"),
     "east": ("wood", "mesh", "iron", "rails", "limestone"),
@@ -231,9 +243,10 @@ def french_panel(cls, tags, region, fid):
     mat = tags.get("material", "")
     style = tags.get("fence_type") or tags.get("fence:type") or ""
     wall = tags.get("wall", "")
-    if kind == "wall":
-        if wall in {"retaining", "retaining_wall", "seawall", "flood_wall", "dyke", "castle_wall"}:
-            return None
+    if kind == "wall" or kind in {"city_wall", "citywalls"}:
+        if wall in {"retaining", "retaining_wall", "seawall", "flood_wall", "dyke", "castle_wall", "city_wall"} \
+                or kind in {"city_wall", "citywalls"} or tags.get("historic") in {"citywalls", "city_wall", "walls"}:
+            return None          # historic curtains: citywalls.py (not a yard panel)
         if mat == "brick" or wall == "brick":
             return "brick"
         if mat in {"concrete", "plaster"}:
@@ -276,6 +289,50 @@ def _french_panel_row(style, centre, direction, length):
         return G_HEDGE, *centre, _yaw(*direction), 1.8 + .18 * dmath.sin(float(centre.sum()) * .7), 0.
     return ("fr_fence_" + style, *centre, _yaw(*direction),
             FR_HEIGHTS[style] * length / PANEL_M, 0.)
+
+
+def in_galicia(lat, lon):
+    """True inside the Galicia vernacular-cierre box."""
+    la0, lo0, la1, lo1 = GALICIA_BOX
+    return la0 <= float(lat) <= la1 and lo0 <= float(lon) <= lo1
+
+
+def galicia_cierre(seed, depth, local=False):
+    """Pick a Galician cierre by plot setback (thickness matches how they are used).
+
+    Thin chain+hedge on deep rural yards; medium stone+Hércules as the everyday
+    street fence; thick block wall when the house sits tight to the road (privacy).
+    """
+    import furniture
+    r = furniture._h01("es-cierre", seed)
+    # Tight street setback → favour the solid muro de bloque.
+    if depth < 2.8 or (local and depth < 4.0):
+        return "gl_block" if r < 0.55 else ("gl_hercules" if r < 0.85 else "gl_chain")
+    # Deep garden → favour the thin mesh + hedge.
+    if depth > 8.0:
+        return "gl_chain" if r < 0.55 else ("gl_hercules" if r < 0.85 else "gl_block")
+    # Medium yards: Hércules most common, then chain, then block.
+    if r < 0.42:
+        return "gl_hercules"
+    if r < 0.74:
+        return "gl_chain"
+    return "gl_block"
+
+
+def _site_fence_covers(lat, lon):
+    """True when a hand-placed site fence (e.g. Firmistáns 43B wood muro) already encloses the plot."""
+    try:
+        import site_fences
+    except Exception:
+        return False
+    for site in getattr(site_fences, "SITES", ()):
+        bbox = site.get("bbox")
+        if not bbox:
+            continue
+        la0, lo0, la1, lo1 = bbox
+        if la0 <= lat <= la1 and lo0 <= lon <= lo1:
+            return True
+    return False
 
 
 def _french_panels(style, line):
@@ -518,6 +575,127 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
     return _forest_rows(pending, z_at(x, y))
 
 
+def galicia_rows(frame, houses, rings, walks, carriageways, barriers, paved, green, drives, z_at, photo, *,
+                 residential=(), public=(), driveways=()):
+    """Inferred street-front cierres for Galician residential plots (not the 43B wood muro).
+
+    Styles: gl_chain (thin + hedge), gl_hercules (medium), gl_block (thick). Selection is
+    hashed but biased by setback depth so thickness matches how they are used in reality.
+    Plots already enclosed by site_fences (Firmistáns wood) are skipped.
+    """
+    import furniture
+    import roads
+    import streetfront
+    from francehouses import HOUSE_CLASSES
+
+    streets = _street_segments(carriageways)
+    if not houses or not len(streets[0]):
+        return []
+    road_bands = [(road[:, :2], spec.width / 2) for _, spec, road, _ in carriageways]
+    road_blocks = roads._blocker_segments([(line, half + .30) for line, half in road_bands])
+    access = [(road[:, :2], spec.width / 2 + .3) for _, spec, road, _ in carriageways if spec.cls == "service"]
+    access.extend((np.asarray(d["n"])[:, :2], d["w"] / 2 + .3) for d in drives)
+    access.extend((road[:, :2], spec.width / 2 + .3) for _, spec, road in driveways)
+    access_blocks = roads._blocker_segments(access)
+    footways = [(np.asarray(w["pts"]), w["w"] / 2) for w in walks if "pts" in w]
+    foot_blocks = roads._blocker_segments([(p[:, :2], hw + .15) for p, hw in footways])
+    walk_edges, corners = [], []
+    for walk in walks:
+        if "pts" in walk or "corner" in walk:
+            curb, back = streetfront._walk_outline(walk)
+            walk_edges.extend(line for line in (curb, back) if len(line) >= 2)
+            if "corner" in walk:
+                corners.append(np.concatenate([curb, back[::-1]]))
+    walk_walls = streetfront._walls([], walk_edges)
+    blocked_ground = [*paved, *public]
+    exclusion = streetfront._walls(blocked_ground, barriers)
+    building_walls = streetfront._walls(rings)
+    corner_walls = streetfront._walls(corners)
+    pending = []
+    for spec, ring in houses:
+        seed = spec.seed
+        # Galician plots almost always have a cierre; leave ~8 % open.
+        chance = furniture._h01("es-yard-fence", seed)
+        if chance >= .92:
+            continue
+        door = getattr(spec, "door", None)
+        front = _street_front(ring, streets, door)
+        if front is None:
+            continue
+        edge, mid, along, width, q, out, tangent, half, setback, local = front
+        a, b = ring[edge], ring[(edge + 1) % len(ring)]
+        offset = half + 1.
+        curb = q + (half - .15) * out
+        first = walk_walls.ray(curb, out, min(4., setback))
+        if first is not None:
+            second = walk_walls.ray(curb + (first + .04) * out, out, min(4.9, setback - first + .1))
+            edge_of_walk = first if second is None else first + .04 + second
+            offset = max(offset, half - .15 + edge_of_walk + .53)
+        depth = setback + half - offset
+        if not 1. <= depth <= 18.:
+            continue
+        centre = q + offset * out
+        hidden = building_walls.ray(centre, out, depth - .45)
+        if hidden is not None:
+            continue
+        length = min(width * abs(dnp.matmul(along, tangent)) - .4, 20.)
+        ends = np.array([centre - tangent * length / 2, centre + tangent * length / 2])
+        near_wall = np.array([a + .18 * (mid - a), b + .18 * (mid - b)]) - .22 * out
+        yard = np.array([*ends, near_wall[1], near_wall[0]])[None]
+        if (streetfront._green_overlap(yard, blocked_ground, exclusion, barriers)[0]
+                or streetfront._road_overlap(yard, access_blocks)[0]):
+            continue
+        yard_centre = np.array([(centre + mid) * .5])
+        garden = streetfront._inside(yard_centre, green)[0]
+        if photo is not None:
+            garden |= photo.strip_share(yard, photo.green)[0] >= .23
+            if not garden and photo.strip_share(yard, photo.mask)[0] >= .71:
+                continue
+        if not garden:
+            known_residential = streetfront._inside(yard_centre, residential)[0]
+            likely_home = getattr(spec, "cls", None) in HOUSE_CLASSES or getattr(spec, "roof", None) != "flat"
+            if known_residential or local:
+                minimum, density = (1.0, .90) if likely_home else (1.5, .70)
+            else:
+                minimum, density = (1.5, .78) if likely_home else (2.5, .50)
+            if depth < minimum or chance >= density:
+                continue
+        strip = np.array([ends[0] - .36 * out, ends[1] - .36 * out,
+                          ends[1] + .36 * out, ends[0] + .36 * out])[None]
+        if (streetfront._road_overlap(strip, road_blocks)[0] or streetfront._road_overlap(strip, foot_blocks)[0]
+                or streetfront._green_overlap(strip, rings, building_walls)[0]
+                or streetfront._green_overlap(strip, blocked_ground, exclusion, barriers)[0]
+                or corners and streetfront._green_overlap(strip, corners, corner_walls)[0]):
+            continue
+        lat, lon, _ = frame.enu_to_geodetic(*centre, 0.)
+        if not in_galicia(float(lat), float(lon)):
+            continue
+        if _site_fence_covers(float(lat), float(lon)):
+            continue
+        style = galicia_cierre(seed, depth, local=bool(local))
+        if door is not None and door[0] == edge:
+            entry = float(dnp.matmul(a + door[1] * along - centre, tangent))
+        else:
+            entry = length * (.32 if furniture._h01("es-yard-entry", seed) < .5 else -.32)
+        # Vehicle gap: wider for solid walls (portón), still car-wide for mesh.
+        gap_half = 2.0 if style == "gl_block" else 1.7
+        for start, finish in ((-length / 2, entry - gap_half), (entry + gap_half, length / 2)):
+            start, finish = max(start, -length / 2), min(finish, length / 2)
+            if finish - start < .72:
+                continue
+            line = np.array([centre + start * tangent, centre + finish * tangent])
+            for p, d, panel_m in _french_panels(style, line):
+                pending.append(_french_panel_row(style, p, d, panel_m))
+                # Thin chain-link almost always has a privacy hedge on the plot side.
+                if style == "gl_chain":
+                    hedge_p = np.asarray(p, np.float64) + out * 0.70
+                    pending.append(_french_panel_row("hedge", hedge_p, d, HEDGE_STEP_M))
+    pending = [r for r in _clear_hedges(pending, road_bands + access) if r is not None]
+    if not pending:
+        return []
+    x, y = np.array([(r[1], r[2]) for r in pending]).T
+    return _forest_rows(pending, z_at(x, y))
+
 
 def french_rows(frame, infra_fn, box, elev, carriageways=()):
     """(rows, fids) of PR #505's French mapped boundaries in box: fences (chain-link ones too), garden walls and hedges
@@ -563,6 +741,9 @@ def french_rows(frame, infra_fn, box, elev, carriageways=()):
                 continue
             if kind_of(feats, i, tags) == G_WALL or (STONE_ON and stone_height(feats, i) is not None):
                 continue
+            import citywalls
+            if citywalls.ON and citywalls.is_city_wall(tags, cls):
+                continue            # (citywalls.walls draws the curtain)
             if _deck_level_hint(feats, i):
                 continue
             try:

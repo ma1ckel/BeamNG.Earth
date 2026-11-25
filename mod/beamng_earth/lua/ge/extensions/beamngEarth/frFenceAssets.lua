@@ -8,4 +8,8 @@ return {
   fr_fence_wood = { '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/bne_fr_fence_wood', 1.16 },
   fr_fence_slats = { '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/bne_fr_fence_slats', 1.12 },
   fr_fence_rails = { '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/bne_fr_fence_rails', 1.19 },
+  fr_fence_gl_chain = { '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/bne_fr_fence_gl_chain', 1.7 },
+  fr_fence_gl_hercules = { '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/bne_fr_fence_gl_hercules', 1.9 },
+  fr_fence_gl_block = { '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/bne_fr_fence_gl_block', 1.95 },
+  fr_gate_wood = { '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences/bne_fr_gate_wood', 1.5 },
 }

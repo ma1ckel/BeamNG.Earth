@@ -43,6 +43,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertIn("Q7492551", gs.FUEL_BRANDS)       # Sheetz (all 48 around Pittsburgh filed as gas stations)
         self.assertIn("Q5936320", gs.CONV_BRANDS)       # Wawa
         self.assertIn("Q565734", gs.FUEL_BRANDS)        # Aral
+        self.assertIn("Q174747", gs.FUEL_BRANDS)        # Repsol (Lugo)
 
 
 class MergeTest(unittest.TestCase):
@@ -796,13 +797,94 @@ class RegionTest(unittest.TestCase):
         self.assertEqual(site.drop_ids, ("roof",))
         names = [p["shape"].rsplit("/", 1)[-1] for p in site.props]
         self.assertFalse([n for n in names if n.startswith("s_fuel_")], names)
-        self.assertEqual(names.count("italy_petrolstation_awningSt.DAE"), 4)   # 30 m: 2 sections of two halves
-        self.assertEqual(len(site.areas), 8)                                   # 2 pumps under each half
+        # scan tiles halves along the street through the roof (was one box of 2×2 halves)
+        self.assertGreaterEqual(names.count("italy_petrolstation_awningSt.DAE"), 4)
+        self.assertGreaterEqual(len(site.areas), 8)
         for p in site.props:
             if "_pump_" in p["shape"]:
                 self.assertAlmostEqual(p["yaw"] % 180.0, 0.0, places=3)        # along the canopy (x)
                 self.assertTrue(inside_box(roof, p["x"], p["y"]), p)
         self.assertEqual(names.count("italy_petrolstation_brandsign.DAE"), 1)
+
+    def test_europe_awning_pillars_clear_of_the_road(self):
+        # Lugo Repsol: canopy close to the kerb; Italy's awning used to put its built-in pillars in the lane
+        # (user 2026-11-18). Road edge at y=5; canopy front at y=6.5 (1.5 m onto the sidewalk).
+        roof = rect("roof", 0.0, 14.0, 16.0, 15.0, cls="roof")
+        st = gs.Station("repsol", 0.0, 14.0, "Repsol", "Repsol", ("p",), True)
+        shop = rect("shop", 0.0, 40.0, 20.0, 18.0, cls="retail")
+        site = gs.layout(st, [shop, roof], ROAD, style="europe")
+        self.assertIsNotNone(site)
+        awnings = [p for p in site.props if p["shape"].endswith("italy_petrolstation_awningSt.DAE")]
+        self.assertTrue(awnings, "at least one awning still fits on the forecourt")
+        for p in awnings:
+            a = np.radians(p["yaw"])
+            o = np.array([p["x"], p["y"]])
+            mx = np.array([np.cos(a), np.sin(a)])          # model +x
+            my = np.array([np.sin(a), -np.cos(a)])         # model -y (awning extends this way)
+            sx, sy = p["scale"][0], p["scale"][1]
+            corners = np.array([o + mx * x + my * y
+                                for x in (-gs.ITA_HALF[0] * sx, gs.ITA_HALF[0] * sx)
+                                for y in (0.0, gs.ITA_HALF[1] * sy)])
+            self.assertTrue(gs._clear(corners, [], ROAD), (p, corners))
+        for p in site.props:
+            if "pump" in p["shape"]:
+                d = min(float(gs._seg_dist(np.array([[p["x"], p["y"]]]), ln[:-1], ln[1:])[0]) - h
+                        for ln, h in ROAD)
+                self.assertGreaterEqual(d, gs.ROAD_CLEAR_M - 0.05, p)
+
+    def test_europe_awning_runs_along_the_road(self):
+        # nearly square canopy: without aligning to the road, oriented_box may pick either axis and the awning
+        # faces the street 'front-lateral' (no drive-in from the curb; Lugo Repsol, user 2026-11-18)
+        roof = rect("roof", 0.0, 14.0, 14.0, 15.0, cls="roof")
+        st = gs.Station("repsol", 0.0, 14.0, "Repsol", "Repsol", ("p",), True)
+        shop = rect("shop", 0.0, 40.0, 20.0, 18.0, cls="retail")
+        site = gs.layout(st, [shop, roof], ROAD, style="europe")
+        self.assertIsNotNone(site)
+        for p in site.props:
+            if "awning" in p["shape"] or "pump" in p["shape"]:
+                # ROAD along x: pump rows / awning x along the street (yaw 0 or 180), not across it (90)
+                self.assertAlmostEqual(p["yaw"] % 180.0, 0.0, delta=1.0, msg=p)
+
+    def test_europe_scan_larger_than_single_box(self):
+        # Lugo-sized roof: scan keeps several halves; a single _canopy_obox half was tiny (user 2026-11-19)
+        roof = rect("roof", 0.0, 14.0, 20.0, 14.0, cls="roof")
+        st = gs.Station("repsol", 0.0, 14.0, "Repsol", "Repsol", ("p",), True)
+        shop = rect("shop", 0.0, 40.0, 20.0, 18.0, cls="retail")
+        site = gs.layout(st, [shop, roof], ROAD, style="europe")
+        self.assertIsNotNone(site)
+        awnings = [p for p in site.props if p["shape"].endswith("italy_petrolstation_awningSt.DAE")]
+        self.assertGreaterEqual(len(awnings), 2)
+        self.assertGreaterEqual(len(site.areas), 4)
+
+    def test_europe_cadastral_lot_still_gets_pumps(self):
+        # Lugo Repsol: building=yes twin under the fuel roof used to fail Italy's clear, so layout returned None
+        # and only the procedural canopy remained — no surtidores / no refuel (user 2026-11-18)
+        roof = rect("roof", 0.0, 14.0, 16.0, 15.0, cls="roof")
+        lot = rect("lot", 0.0, 14.0, 16.0, 15.0, cls="yes")
+        st = gs.Station("repsol", 0.0, 14.0, "Repsol", "Repsol", ("p",), True)
+        shop = rect("shop", 0.0, 40.0, 20.0, 18.0, cls="retail")
+        site = gs.layout(st, [shop, roof, lot], ROAD, style="europe")
+        self.assertIsNotNone(site)
+        self.assertIn("lot", site.drop_ids)
+        self.assertIn("roof", site.drop_ids)
+        self.assertTrue(site.areas, "refuel areas so BeamNG detects the station")
+        names = [p["shape"].rsplit("/", 1)[-1] for p in site.props]
+        self.assertTrue(any(n.startswith("italy_petrolstation_pump_") for n in names), names)
+        self.assertTrue(any(n.endswith("italy_petrolstation_awningSt.DAE") for n in names), names)
+
+    def test_europe_flush_cadastral_shop_still_gets_pumps(self):
+        # Lugo Repsol (real mapdata 2026-11-19): find_shop picks the unclassed pad flush against the roof (gap 0,
+        # overlap 0) — not under it — and Italy's awning clear treated it as a building, so layout was None
+        roof = rect("roof", 0.0, 14.0, 16.0, 12.0, cls="roof")          # y 8..20
+        pad = rect("pad", 0.0, 26.5, 18.0, 13.0, cls="")                 # y 20..33, flush with roof
+        st = gs.Station("repsol", 0.0, 14.0, "Repsol", "Repsol", ("p",), True)
+        site = gs.layout(st, [pad, roof], ROAD, style="europe")
+        self.assertIsNotNone(site)
+        self.assertTrue(site.areas)
+        names = [p["shape"].rsplit("/", 1)[-1] for p in site.props]
+        self.assertTrue(any(n.startswith("italy_petrolstation_pump_") for n in names), names)
+        self.assertIn("roof", site.drop_ids)
+        self.assertIn("pad", site.drop_ids)
 
     def test_europe_pair_italy_pumps(self):
         site = gs.layout(STATION, [SHOP], ROAD, style="europe")

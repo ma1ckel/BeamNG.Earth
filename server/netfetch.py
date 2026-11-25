@@ -458,6 +458,9 @@ ROLES = {
                     "meanwhile"} if _BNWT_HOST and _BNWT_HOST != _CDN_HOST else {}),
     "apps.geo.fpac.usda.gov": "detailed US aerial photos (NAIP, second source); coarser photos meanwhile",
     "mdgeodata.md.gov": "Maryland's 6-inch aerial photos; coarser photos meanwhile",
+    # In ROLES (not only role_of): netstate.hosts() indexes ROLES, so the loading line can name it
+    # (user 2026-11-25: show "PNOA" while Spain tiles download, not a silent/NAIP-labelled wait).
+    "tms-pnoa-ma.idee.es": "PNOA; coarser photos meanwhile",
     "tiles.maps.eox.at": "worldwide satellite photos; new ground outside the detailed-photo regions may stay plain",
     "tiles.mapterhorn.com": "terrain heights; new places use the coarser backup meanwhile",
     "download.mapterhorn.com": "detailed terrain heights (second source) and the list of where they exist; new places "

@@ -78,6 +78,9 @@ FACADE_TINTS = ("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_sand", "b
 REGION_FACADE_TINTS = {
     "mediterranean": ("bne_bld_fac_cream", "bne_bld_fac_sand", "bne_bld_fac_ochre", "bne_bld_fac_terracotta",
                       "bne_bld_fac_salmon", "bne_bld_fac_yellow", "bne_bld_fac_white", "bne_bld_fac_ochre"),
+    # Galicia / NW Iberia: whitewash, cream, terracotta red (Firmistáns Street View), granite stone sides
+    "atlantic_iberia": ("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_sand", "bne_bld_fac_ochre",
+                        "bne_bld_fac_terracotta", "bne_bld_fac_salmon", "bne_bld_fac_yellow"),
     "latin_america": ("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_ochre", "bne_bld_fac_terracotta",
                       "bne_bld_fac_salmon", "bne_bld_fac_yellow", "bne_bld_fac_blue", "bne_bld_fac_green",
                       "bne_bld_fac_rose"),
@@ -103,13 +106,14 @@ LOBBY = "bne_bld_lobby"
 ROOF_SLATE_ROUND = "bne_bld_roof_slate_round"
 ROOF_SLATE_DARK = "bne_bld_roof_slate_dark"
 ROOF_WOOD = "bne_bld_roof_wood"
+ROOF_GRAVEL = "bne_bld_roof_gravel"   # flat roof gravel / canto rodado (eu_surfaces gravel)
 STONE_RUBBLE = "bne_bld_stone_rubble"
 CINDER = "bne_bld_cinder"
 # the textures' own repeats (m): the roofs' UVs are made at ROOF_UV_M and the walls' at SIDING_UV_M, Mesh.arrays
 # scales these materials' vertices
 OWN_UV_M = {ROOF_TILES: (ROOF_TILES_UV_M, ROOF_UV_M), ROOF_SLATE_ROUND: (1.2, ROOF_UV_M),
-            ROOF_SLATE_DARK: (1.6, ROOF_UV_M), ROOF_WOOD: (0.9, ROOF_UV_M), STONE_RUBBLE: (2.4, SIDING_UV_M),
-            CINDER: (2.8, SIDING_UV_M)}
+            ROOF_SLATE_DARK: (1.6, ROOF_UV_M), ROOF_WOOD: (0.9, ROOF_UV_M), ROOF_GRAVEL: (2.0, ROOF_UV_M),
+            STONE_RUBBLE: (2.4, SIDING_UV_M), CINDER: (2.8, SIDING_UV_M)}
 LOBBY_BAND = (0.004, 0.496, 6.8)      # its rows (v, Collada: the sheet's lower half) and m per repeat (three bays)
 LOBBY_NOT = {"retail", "supermarket", "kiosk", "restaurant", "commercial"}
 ROOF_SHINGLE = "bne_bld_roof_shingle"
@@ -141,8 +145,8 @@ LANDMARK_DIAL = "bne_lm_dial"   # ... a clock's dials (Big Ben's), lit from behi
 MATERIALS = (FACADE, SHOP, OFFICE, ROOF_FLAT, ROOF_SLATE, ROOF_SHINGLE, SIDING, STUCCO, ROOF_METAL, PANEL, METALWALL,
              STONE, MARBLE, BRICK_WALL, CONCRETE, SKY_WALL, LANDMARK_IRON, LANDMARK_STONE, LANDMARK_LAMP,
              LANDMARK_FLOODLIT, LANDMARK_DIAL) + francehouses.MATERIALS + (GLASSHOUSE, ROOF_TILES, LOBBY, ROOF_SLATE_ROUND,
-                                                                  ROOF_SLATE_DARK, ROOF_WOOD, STONE_RUBBLE, CINDER,
-                                                                  SKY_WALL_DAY)
+                                                                  ROOF_SLATE_DARK, ROOF_WOOD, ROOF_GRAVEL, STONE_RUBBLE,
+                                                                  CINDER, SKY_WALL_DAY)
 LOOKS = {
     "bne_bridge_steel": (METALWALL, (0.50, 0.52, 0.54)),
     "bne_marble": (MARBLE, (1.0, 1.0, 1.0)),
@@ -174,6 +178,8 @@ ROOF_TINTS = {               # per roof material: the colours a building's roof 
     ROOF_SLATE_ROUND: ((1.0, 1.0, 1.0), (0.80, 0.80, 0.82), (0.62, 0.62, 0.64)),           # blue-grey, grey, dark
     ROOF_SLATE_DARK: ((1.0, 1.0, 1.0), (1.25, 1.22, 1.20), (0.85, 0.85, 0.88)),
     ROOF_WOOD: ((0.55, 0.42, 0.30), (0.45, 0.36, 0.28), (0.58, 0.55, 0.50), (0.40, 0.33, 0.26)),  # larch, weathered grey
+    # pale / mid / warm grey pebbles (canto rodado on flat roofs)
+    ROOF_GRAVEL: ((1.0, 1.0, 1.0), (0.92, 0.90, 0.86), (0.85, 0.82, 0.78)),
 }
 WALL_TINTS = {               # houses with plain walls and laid-over windows: their colours (hashed)
     SIDING: ((0.96, 0.95, 0.92), (0.90, 0.86, 0.76), (0.78, 0.84, 0.90), (0.95, 0.92, 0.74), (0.78, 0.84, 0.74),
@@ -362,7 +368,7 @@ ROOF_TEX_MEAN = {"bne_bld_roof_flat": (0.432, 0.431, 0.430), "bne_bld_roof_slate
                  "bne_bld_roof_shingle": (0.585, 0.577, 0.571), "bne_bld_roof_metal": (0.64, 0.64, 0.64),
                  "bne_bld_panel": (0.815, 0.815, 0.815), "bne_bld_roof_tiles": (0.625, 0.465, 0.361),
                  "bne_bld_roof_slate_round": (0.473, 0.484, 0.522), "bne_bld_roof_slate_dark": (0.157, 0.155, 0.136),
-                 "bne_bld_roof_wood": (0.897, 0.889, 0.886)}
+                 "bne_bld_roof_wood": (0.897, 0.889, 0.886), "bne_bld_roof_gravel": (0.55, 0.53, 0.50)}
 # a flat roof brighter in the photo than the asphalt roof's texture can show (a white membrane: 0.9 in the photo, the
 # asphalt texture's 0.43 at most) takes the precast concrete's plain light texture instead
 ROOF_BRIGHT_MAT = "bne_bld_panel"
@@ -815,7 +821,10 @@ class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
-                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml")
+                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml",
+                 "pilotis",  # site_buildings: raised volume on posts (Firmistáns parking block)
+                 "lavadero_east_inset",  # site_buildings: pull lavadero's east wall west (m)
+                 "house_type")  # site_buildings: named housing type e.g. "43B"
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -868,6 +877,11 @@ STYLES = {
                     attached=0.3, barn_red=0.7),
     "mediterranean": Style("mediterranean", 0.08, ((STUCCO, 0.85),), 0.0, 0.35, 0.5, (_CLAY,), pitch=22.0,
                            paint=0.1, wall_tints=(0, 1, 2, 3, 4, 5), attached=0.8, stone=0.4),
+    # NW Iberia (Galicia, Asturias, northern Portugal): Atlantic pitched slate/tile and granite, not the
+    # Mediterranean's flat terrace roofs (Firmistáns house vs Street View, 2026-11-25).
+    "atlantic_iberia": Style("atlantic_iberia", 0.05, ((STUCCO, 0.55),), 0.0, 0.04, 0.2,
+                             (_CLAY, _COURSES, _DARK, _CLAY), pitch=32.0, paint=0.25,
+                             wall_tints=(0, 1, 2, 3, 4, 5, 6), attached=0.75, stone=0.55),
     "latin_america": Style("latin_america", 0.25, ((STUCCO, 0.9),), 0.02, 0.7, 0.3, (_CLAY, (ROOF_METAL, (0, 1))),
                            pitch=22.0, paint=0.0, wall_tints=(0, 1, 2, 3, 5, 6, 7, 8, 9, 10)),
     "east_asia": Style("east_asia", 0.08, ((SIDING, 0.5), (STUCCO, 0.3)), 0.0, 0.35, 0.5,
@@ -905,6 +919,9 @@ def region_style(lat, lon):
         return STYLES["nordic"]
     if 46.0 <= lat <= 72.0 and -11.0 <= lon <= 32.0:
         return STYLES["europe_north"]
+    # NW Iberia before the broad Mediterranean box (Madrid / Andalusia stay mediterranean).
+    if 41.2 <= lat <= 43.9 and -9.5 <= lon <= -5.5:
+        return STYLES["atlantic_iberia"]
     if 30.0 <= lat < 46.0 and -10.0 <= lon <= 40.0:             # southern Europe, North Africa's coast, Levant
         return STYLES["mediterranean"]
     if 20.0 <= lat <= 46.0 and 100.0 <= lon <= 146.0:           # China, Korea, Japan, Taiwan
@@ -926,7 +943,7 @@ def brick_share(lat, lon):
     return region_style(lat, lon).brick
 
 
-RUBBLE_STYLES = {"mediterranean": 0.6, "warm": 0.6, "latin_america": 0.3}
+RUBBLE_STYLES = {"mediterranean": 0.6, "atlantic_iberia": 0.7, "warm": 0.6, "latin_america": 0.3}
 
 
 def stone_kind(style, seed):
@@ -977,6 +994,28 @@ def landmark_spec(ring, name):
                 pitch=0.0, portal=False)
 
 
+def city_wall_spec(ring, attrs):
+    """A historic city / castle wall footprint: dressed stone curtain, walkable flat top, no windows or roof pitch.
+
+    Height from the map (citywalls.dims) or citywalls.H_DEFAULT. Lugo's Muralla (relation 1225220: height=12,
+    wall:thickness=4.2) and every other mapped city wall use this instead of a house with punched windows.
+    """
+    import citywalls
+    h = attrs.get("height")
+    try:
+        h = float(h) if h is not None and np.isfinite(h) and h > 0 else float("nan")
+    except (TypeError, ValueError):
+        h = float("nan")
+    if not h == h:
+        dims = citywalls.building_city_wall(attrs.get("tags") or {}, attrs.get("class") or "", None)
+        h = dims[0] if dims is not None else citywalls.H_DEFAULT
+    h = float(np.clip(h, citywalls.H_RANGE[0], citywalls.H_RANGE[1]))
+    look = f"{STONE}|0"
+    return Spec(ring=np.asarray(ring, np.float64), floors=1, floor_h=h, height=h, roof="flat", roof_mat=look,
+                facade=look, band=None, shop=False, plain=True, seed=0.5, min_h=0.0, wall=None, windows=False,
+                steeple=False, porch=False, cls="city_wall", deck=False, pitch=None)
+
+
 LANDMARK_MATERIALS = {"iron": LANDMARK_IRON, "stone": LANDMARK_STONE, "floodlit": LANDMARK_FLOODLIT}
 
 
@@ -1001,6 +1040,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     arid West (district_town): single-storey main streets and ranch houses."""
     if attrs.get("landmark"):           # (landmarks.py: its own model, no prediction)
         return landmark_spec(ring, attrs["landmark"])
+    if attrs.get("city_wall"):          # historic city / castle wall (citywalls.py): stone curtain, no windows
+        return city_wall_spec(ring, attrs)
     area = _area2(ring) / 2
     c = ring.mean(0)
     # (its random choices: keyed on the map feature's id, the same from every anchor and tile; a ring without one
@@ -1895,6 +1936,51 @@ def _drop_twins(rings, attrs, looks, mins):
     return [rings[k] for k in keep], [attrs[k] for k in keep], [looks[k] for k in keep], [mins[k] for k in keep]
 
 
+FUEL_LOT_TWIN_SHARE = 0.35      # share of a solid lot's area that must sit under a fuel canopy to drop the lot
+
+
+def _drop_fuel_lot_twins(rings, attrs, looks, mins):
+    """Drop a solid low footprint that mostly sits under a fuel / roof canopy (cadastral building=yes over an
+    amenity=fuel roof: Lugo Repsol, user 2026-11-18). The canopy stays; the twin's walls no longer fill the forecourt."""
+    from polygon import Path
+    fuels = [k for k, (r, at, mh) in enumerate(zip(rings, attrs, mins))
+             if mh <= 0.5 and len(r) >= 3
+             and ((str(at.get("class") or "").lower() in CANOPY_CLASSES)
+                  or _fuel_canopy_tags(at.get("tags") or {}, str(at.get("class") or ""), at.get("height")))]
+    if not fuels:
+        return rings, attrs, looks, mins
+    fuel_paths = [(k, Path(np.asarray(rings[k], np.float64)[:, :2])) for k in fuels]
+    gone = set()
+    for k, (r, at, lk, mh) in enumerate(zip(rings, attrs, looks, mins)):
+        if k in fuels or lk is not None or mh > 0.5 or len(r) < 3 or at.get("landmark"):
+            continue
+        cls = str(at.get("class") or "").lower()
+        if cls in CANOPY_CLASSES or cls not in FUEL_CANOPY_CLASSES:
+            continue
+        h = at.get("height")
+        if h is not None and np.isfinite(h) and float(h) > FUEL_CANOPY_MAX_H_M:
+            continue
+        xy = np.asarray(r, np.float64)[:, :2]
+        area = abs(_area2(xy)) / 2
+        if area < 1.0:
+            continue
+        # sample a coarse grid of the lot; drop when enough of it lies under any fuel canopy
+        xs = np.linspace(xy[:, 0].min(), xy[:, 0].max(), 8)
+        ys = np.linspace(xy[:, 1].min(), xy[:, 1].max(), 8)
+        grid = np.array([(x, y) for x in xs for y in ys])
+        inside = Path(xy).contains_points(grid)
+        pts = grid[inside]
+        if len(pts) < 4:
+            continue
+        covered = max((float(fp.contains_points(pts).mean()) for _fk, fp in fuel_paths), default=0.0)
+        if covered >= FUEL_LOT_TWIN_SHARE:
+            gone.add(k)
+    if not gone:
+        return rings, attrs, looks, mins
+    keep = [k for k in range(len(rings)) if k not in gone]
+    return [rings[k] for k in keep], [attrs[k] for k in keep], [looks[k] for k in keep], [mins[k] for k in keep]
+
+
 def _open_tunnels(frame, lines, x0, y0, elev):
     """Per tunnel line (tunnel_lines, tile-relative): is it open all along, the roads' own rule (roads.tunnel_sections,
     no part of it under TUNNEL_OPEN_COVER of ground over the line between its ends: the road tiles draw it on the
@@ -1936,6 +2022,31 @@ CANOPY_POST_HALF_M = 0.14
 CANOPY_POST_GAP_M = 8.0
 CANOPY_POST_IN_M = 0.45
 CANOPY_POSTS_MAX = 48
+# OSM amenity=fuel on a low footprint (not a tower with pumps at its foot): treat as an open canopy
+FUEL_CANOPY_CLASSES = CANOPY_CLASSES | {"", "yes", "commercial", "retail", "warehouse"}
+FUEL_CANOPY_MAX_H_M = 9.0
+
+
+def _fuel_canopy_tags(tags, cls="", height=None):
+    """True when OSM tags name a fuel-station canopy / forecourt (amenity=fuel or a fuel brand) on a low footprint
+    class — not a multi-storey block that merely hosts pumps at street level."""
+    tags = tags or {}
+    amenity = str(tags.get("amenity") or "").lower()
+    brand = str(tags.get("brand") or "")
+    name = str(tags.get("name") or "")
+    if amenity != "fuel":
+        try:
+            import gasstations as gs
+            if not (gs._fuel_named(name) or gs._fuel_named(brand)
+                    or str(tags.get("brand:wikidata") or "") in gs.FUEL_BRANDS):
+                return False
+        except Exception:
+            return False
+    if (cls or "").lower() not in FUEL_CANOPY_CLASSES:
+        return False
+    if height is not None and np.isfinite(height) and float(height) > FUEL_CANOPY_MAX_H_M:
+        return False
+    return True
 
 
 def canopy_posts(ring):
@@ -3180,6 +3291,11 @@ def build(specs_and_ground, lite=False):
         if spec.cls in CANOPY_CLASSES and not spec.deck and (spec.min_h or 0.0) <= 0.5:
             _canopy(m, spec, gmin, gmax, mat_idx[spec.roof_mat], mat_idx[spec.facade], lite)
             continue
+        if getattr(spec, "pilotis", None):              # site parking: solid slab + posts (not a paper lid)
+            import site_buildings
+            site_buildings.draw_slab_and_posts(m, spec, gmin, gmax, mat_idx[spec.roof_mat],
+                                               mat_idx[spec.facade], lite)
+            continue
         ring = drawn_ring(spec)
         mh = spec.min_h or 0.0
         if spec.deck and not lite and _parking_deck(m, spec, gmin, gmax, mat_idx):
@@ -3275,6 +3391,10 @@ def collision_mesh(specs_and_ground):
             continue
         if spec.cls in CANOPY_CLASSES and not spec.deck and (spec.min_h or 0.0) <= 0.5:   # (driven under)
             _canopy(m, spec, gmin, gmax, tok, tok)
+            continue
+        if getattr(spec, "pilotis", None):              # solid slab + posts (driven under, roof collides)
+            import site_buildings
+            site_buildings.draw_slab_and_posts(m, spec, gmin, gmax, tok, tok)
             continue
         if deck_plan(spec, gmin, gmax) is not None:
             _parking_deck(m, spec, gmin, gmax, _Looks(spec.seed))
@@ -4352,8 +4472,10 @@ def road_across(ring, lines, max_w=ACROSS_W):
 # cannot clear (deep in the lanes, the road through it) is left out: a vehicle or a stale photo's house. A mapped one
 # the road runs through stays: a passage (ROAD_THROUGH_M lifts it, tunnels / building_passage are not ground roads).
 ROAD_CLEAR_ON = os.environ.get("BNE_ROAD_CLEAR", "on") != "off"
-ROAD_CLEAR_TOL_M = 0.3          # m a footprint may reach into a carriageway untouched (a curb's width, the outline's slop)
-ROAD_CLEAR_MARGIN_M = 0.25      # m a cut footprint stands back from the carriageway's edge
+# Tightened 2026-11-25 (Firmistáns): 0.3 / 0.25 still left corners in the asphalt
+# after track clearance; keep a thin curb slop, pull cut walls further back.
+ROAD_CLEAR_TOL_M = 0.1          # m a footprint may reach into a carriageway untouched (curb / outline slop)
+ROAD_CLEAR_MARGIN_M = 0.50      # m a cut footprint stands back from the carriageway's edge
 ROAD_CLEAR_SHARE = 0.4          # share of a mapped footprint a cut may take (more: it stays as mapped)
 ROAD_CLEAR_ML_SHARE = 0.5       # ... of a machine-learned one (more: left out)
 ROAD_CLEAR_ML_DEPTH_M = 1.0     # m: a machine-learned footprint reaching further into the lanes is left out, not cut (an
@@ -4365,8 +4487,15 @@ ROAD_CLEAR_LINTEL_M = 2.5       # m of building over it at least (a storey), els
 ROAD_CLEAR_PIECES_MIN = 0.15    # share of a low mapped footprint its pieces off the road keep at least, else left out
 ROAD_CLEAR_SKIP_SUB = ("driveway", "parking_aisle", "drive-through")    # (a garage's drive, a lot's aisles, a drive-thru:
                                                                         # roofs over them are real)
-ROAD_CLEAR_CLASSES = THROUGH_CLASSES | {"service"}
-ROAD_CLEAR_SKIP_CLS = CANOPY_CLASSES | BRIDGE_CLASSES | {"ship", "toll_booth", landmarks.LANDMARK}
+# track / unknown: Firmistáns (and similar) village lanes still tagged highway=track
+# after site_roads forces asphalt — without them, houses sit in the paved lane
+# (user report Firmistáns 2026-11-24). path stays out (footways through yards).
+ROAD_CLEAR_CLASSES = THROUGH_CLASSES | {"service", "track", "unknown"}
+# canopies (building=roof / carport / shelter) used to skip clearance so a roof over a parking aisle stayed; those
+# aisles are already out of carriageway_segments (ROAD_CLEAR_SKIP_SUB). A fuel canopy drawn over a public street
+# (Lugo's Repsol on Ronda da Muralla, user 2026-11-18) kept its posts in the lane — clear them like any other low
+# footprint. Bridges, ships, toll booths and landmarks still skip.
+ROAD_CLEAR_SKIP_CLS = BRIDGE_CLASSES | {"ship", "toll_booth", landmarks.LANDMARK}
 
 
 def carriageway_segments(frame, road_layers, x0, y0, size=256.0, margin=60.0, urban_fn=None, widths=None,
@@ -4584,7 +4713,10 @@ def _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop):
                                            door=None, porch=False, stoop=None, sign=None), g0, g1)
                     count(spec, "passage")
                 else:
-                    count(spec, "kept")
+                    # a low shed / cadastral lot on the road's line: drop it (keeping it left walls in the lane —
+                    # Lugo's catastro building=yes over the Repsol forecourt, user 2026-11-18)
+                    drop.add(k)
+                    count(spec, "dropped")
                 continue
             whole = abs(_area2(ring)) / 2
             kept = sum(abs(_area2(p)) / 2 for p in ps)
@@ -5106,11 +5238,20 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         # (and OSM's colours where Overture dropped them: osmcolours.py)
         row_cols = dict(zip(rows, col_idx.lookup([a["src_record"][i] for i in rows]))) \
             if col_idx is not None and col_idx.c is not None and a.get("src_record") is not None else None
+        import citywalls
         for i in rows:
-            if a.get("is_underground") is not None and bool(a["is_underground"][i]):
+            tags_i = citywalls.tags_dict(a["tags"][i]) if a.get("tags") is not None else {}
+            cls_i = str(a["class"][i]).strip().lower() if a.get("class") is not None else ""
+            try:
+                h_attr_i = float(a["height"][i]) if a.get("height") is not None else float("nan")
+            except (TypeError, ValueError):
+                h_attr_i = float("nan")
+            city_dims = citywalls.building_city_wall(tags_i, cls_i, h_attr_i)
+            # city walls often carry OSM layer=-1 for map draw order (Lugo's Muralla), not a buried structure
+            if a.get("is_underground") is not None and bool(a["is_underground"][i]) and city_dims is None:
                 continue
             lv = a["level"][i] if a.get("level") is not None else None
-            if lv is not None and np.isfinite(lv) and lv < 0:
+            if lv is not None and np.isfinite(lv) and lv < 0 and city_dims is None:
                 continue                # below ground (Shot Tower Metro, level -2, stood across a Baltimore street)
             key = ids[i] if ids is not None else None
             if key is not None and (key in seen or key in skip):
@@ -5145,6 +5286,16 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                   ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
                    "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
                    "roof_direction", "height_src", "roof_rise")}
+            if tags_i:
+                at["tags"] = tags_i
+                # amenity=fuel on a low / unclassed / roof footprint is a pump canopy (OSM often uses building=yes
+                # or cadastral class for the forecourt; solid walls then stood in the lane, Lugo Repsol 2026-11-18)
+                if _fuel_canopy_tags(tags_i, cls_i, h_attr_i):
+                    at["class"] = "roof"
+                    cls_i = "roof"
+            if city_dims is not None:
+                at["city_wall"] = True
+                at["height"] = city_dims[0]
             if row_cols is not None and row_cols[i] != (None, None):
                 at = osmcolours.fill_from(at, row_cols[i])
             if key is not None:         # (plan's random choices keyed on the feature, not where the anchor puts it)
@@ -5165,7 +5316,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                         seen.add(key)
                 continue
             hh_ = at.get("height")
-            if hh_ is not None and np.isfinite(hh_) and 0 < hh_ < FLAT_FOOTPRINT_M and not parts_of.get(str(key)):
+            if (hh_ is not None and np.isfinite(hh_) and 0 < hh_ < FLAT_FOOTPRINT_M and not parts_of.get(str(key))
+                    and city_dims is None):
                 continue                # a mapped area, not a building (the Golden Gate toll plaza's 0.01 m footprint
                                         # drew a slab with a rim round the booths, 2026-10-21)
             bparts = parts_of.get(str(key)) if key is not None else None
@@ -5302,8 +5454,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 seen.add(key)
             mh = at.get("min_height")
             mh = float(mh) if mh is not None and np.isfinite(mh) and mh > 0 else 0.0
-            if mh <= 0.5 and roads_xy and _area2(ring) / 2 >= SITE_M2 and road_through(ring, roads_xy) >= ROAD_THROUGH_M:
-                continue                # a mapped site, not a building (SITE_M2)
+            if (mh <= 0.5 and roads_xy and _area2(ring) / 2 >= SITE_M2 and road_through(ring, roads_xy) >= ROAD_THROUGH_M
+                    and city_dims is None):
+                continue                # a mapped site, not a building (SITE_M2); city walls keep their curtain
             flat = str(at.get("roof_shape") or "flat").lower() == "flat"
             pieces, drop = ([ring], 0.0) if is_ml or mh > 0.5 or not flat or str(at.get("class") or "") in \
                 BRIDGE_CLASSES else ground_pieces(frame, ring, x0, y0, elev)
@@ -5339,7 +5492,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             for ring in kept:           # (a long one on varied ground: its pieces, each on its own ground)
                 at, mh = at0, mh0
                 rings.append(ring)
-                if mh <= 0.5 and roads_xy and (road_through(ring, roads_xy) >= through_m or road_across(ring, roads_xy)):
+                if (mh <= 0.5 and roads_xy and not at.get("city_wall")
+                        and (road_through(ring, roads_xy) >= through_m or road_across(ring, roads_xy))):
                     mh = OVER_ROAD_CLEAR_M
                     h = at.get("height")
                     if h is None or not np.isfinite(h) or h < mh + 3.0:
@@ -5410,6 +5564,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     return []
     if len(rings) > 1:                  # the same building mapped twice: one of them (footprint_twins)
         rings, attrs, looks, mins = _drop_twins(rings, attrs, looks, mins)
+        # a cadastral / Microsoft lot under a mapped fuel canopy: keep the canopy, drop the solid twin
+        # (Lugo Repsol: OSM building=roof + catastro building=yes on the forecourt, user 2026-11-18)
+        rings, attrs, looks, mins = _drop_fuel_lot_twins(rings, attrs, looks, mins)
     if bridges_xy or decks:             # a road bridge through a building: a passage (Tower Bridge's towers and gate)
         def ground_at(r, lowest=False):  # (a footprint's highest ground, base_z's (its lowest for a portal building))
             r = np.atleast_2d(np.asarray(r, np.float64))[:, :2]
@@ -5811,12 +5968,18 @@ DRIVEWAY_W = 3.2            # m
 DRIVEWAY = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 19}     # a road tile chunk's look (roads.LOOK)
 
 
-def doors(items, lines, x0, y0, drives=None, infer_fences=True):
+def doors(items, lines, x0, y0, drives=None, infer_fences=True, galicia_fences=False, frame=None,
+          photo=None):
     """Prop rows (trees.lua rows, group "door") of a front door per house: on the wall whose middle is
     nearest a road and faces it, a row house's to one side, others' in the middle. lines: [(centreline
     (k, 2) in the anchor frame, half width[, class, urban])]. A building close to an urban main street gets
     a shopfront ground floor instead (spec.shop, most of them). drives (a list) gets a driveway chunk (road
-    tile chunk dicts, draped by roadmesh) from each detached house's front to the road's edge."""
+    tile chunk dicts, draped by roadmesh) from each detached house's front to the road's edge.
+
+    galicia_fences: place vernacular Galician cierres (gl_chain / gl_hercules / gl_block) instead of the
+    US wood fence — works without BNE_EU_ROAD_DETAILS. frame: EnuFrame for site_fences skip checks.
+    photo: streetfront.PhotoPaving (orthophoto) — True/False fence detection; None falls back to hash share.
+    """
     if not lines:
         return []
     segs, smain, shalf, sminor = [], [], [], []
@@ -5934,9 +6097,20 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True):
                 pts = [p0 + (p1 - p0) * (j / (n - 1)) for j in range(n)]
                 drives.append({"m": DRIVEWAY["m"], "w": DRIVEWAY_W, "tl": DRIVEWAY["tl"], "p": DRIVEWAY["p"],
                                "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
-        if infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
+        driveway = drives is not None and spec.wall and Le >= 7.0
+        road_pack = (A, B, SHALF)
+        if galicia_fences and Le >= GALICIA_FENCE_MIN_FRONT_M and not getattr(spec, "pilotis", None) \
+                and not _galicia_site_fence_skip(spec, ring, frame):
+            # Orthophoto can force yes; else GALICIA_FENCE_SHARE hash (False does not suppress).
+            place = _galicia_want_fence(
+                photo, a, d, Le, A[kseg], D[kseg], L2[kseg], SHALF[kseg], spec.seed)
+            if place:
+                rows.extend(_galicia_front_fence(
+                    spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin, driveway,
+                    road_pack, local=bool(SMINOR[kseg])))
+        elif infer_fences and spec.roof != "flat" and not narrow and _hash01(spec.seed, "fence") < FENCE_SHARE:
             rows.extend(_front_fence(spec, a, d, Le, f, A[kseg], D[kseg], L2[kseg], SHALF[kseg], gmin,
-                                     drives is not None and spec.wall and Le >= 7.0, (A, B, SHALF)))
+                                     driveway, road_pack))
         p = a + d * (Le * f) + out * DOOR_OUT_M
         gd = door_ground(spec, edge, Le * f, gmax) if spec.stoop else gmax     # a stoop's door: over its own ground
         base = gd + (STOOP_H if spec.stoop else 0.0) + (PORCH_DECK_M if spec.porch else 0.0)   # (the deck / stoop)
@@ -6006,6 +6180,72 @@ FENCE_BACK_M = 3.2          # m from the road's edge (the back of the sidewalk)
 FENCE_MIN_YARD_M = 2.5      # the front yard at least this deep between the fence and the house
 FENCE_CLEAR_M = 2.0         # m every piece keeps from any road's edge (a house on a bend or a corner: its fence ran
                             # along one road out across another, GitHub #105 Falcon Drive, Coquitlam)
+# Galician cierres (doors → _galicia_front_fence): denser, closer to the verge, flat roofs allowed.
+GALICIA_FENCE_SHARE = 0.96   # almost every plot has a cierre in rural Galicia
+# Galician murros sit on the finca line with only a thin grass strip to the asphalt (~0.5–1.2 m).
+# Keep a little clear of the painted edge so panels are not culled / do not sit on the carriageway.
+GALICIA_ROAD_CLEAR_M = 1.15
+GALICIA_FENCE_BACK_M = GALICIA_ROAD_CLEAR_M  # alias kept for tests / callers
+GALICIA_FENCE_MIN_YARD_M = 0.6   # min gap between fence and house wall (tight rural setbacks)
+GALICIA_FENCE_MIN_FRONT_M = 6.0  # street wall shorter than this: no cierre (was `narrow` 9 m)
+GALICIA_HEDGE_IN_M = 0.70
+
+
+def _galicia_site_fence_skip(spec, ring, frame):
+    """True when site_fences already drew a muro on this parcel (e.g. Firmistáns 43B wood)."""
+    if frame is None:
+        return False
+    try:
+        import fences as fencesmod
+        c = np.asarray(ring, np.float64).mean(0)
+        la, lo, _ = frame.enu_to_geodetic(float(c[0]), float(c[1]), 0.0)
+        return fencesmod._site_fence_covers(float(la), float(lo))
+    except Exception:
+        return False
+
+
+def _galicia_front_line(a, d, Le, A, D, L2, half):
+    """Fence line aligned with the house street wall, clear of the carriageway.
+
+    Returns (centre, along, toward_house, depth) or None.
+    - along: unit along the house wall (same as doors' d) — keeps the muro parallel to the facade/finca
+    - centre: midpoint of the fence, between road edge and house
+    Unlike the US front fence, we do NOT follow the road tangent (that skews the wall vs the plot).
+    """
+    mid = a + d * (Le / 2)
+    t = float(np.clip(((mid - A) * D).sum() / L2, 0, 1))
+    q = A + t * D
+    v = mid - q
+    dist = float(dnp.hypot(*v))
+    clear = half + GALICIA_ROAD_CLEAR_M
+    if dist - clear < GALICIA_FENCE_MIN_YARD_M:
+        return None
+    toward_house = v / dist
+    # Sit just inside the plot from the road, never past the house wall.
+    centre = q + toward_house * clear
+    depth = dist - clear
+    along = np.asarray(d, np.float64)
+    n = float(np.hypot(*along)) or 1.0
+    along = along / n
+    return centre, along, toward_house, depth
+
+
+def _galicia_want_fence(photo, a, d, Le, A, D, L2, half, seed):
+    """Whether to place a Galician cierre: orthophoto can force yes; else hash share.
+
+    Photo False does NOT suppress: Galician gl_block / plaster murros are light grey in
+    the orthophoto and score as "open lawn" under the dark-valley detector, which was
+    wiping out most of the street-front walls in Firmistáns / Vila Verde.
+    """
+    import streetfront
+    line = _galicia_front_line(a, d, Le, A, D, L2, half)
+    if line is None:
+        return False
+    centre, along, toward_house, depth = line
+    detected = streetfront.has_street_fence(photo, centre, toward_house, depth)
+    if detected is True:
+        return True
+    return _hash01(seed, "es-fence") < GALICIA_FENCE_SHARE
 
 
 def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None):
@@ -6042,6 +6282,56 @@ def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None):
                 continue
         rows.append([G_FENCE, round(float(p[0]), 2), round(float(p[1]), 2), round(float(z), 2), yaw, 1.0, 1.3,
                      round(_hash01(spec.seed, "fr", k), 3)])
+    return rows
+
+
+def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None, local=False):
+    """Galician cierre along the street front, parallel to the house wall (like site_fences / 43B).
+
+    Independent of BNE_EU_ROAD_DETAILS. Flat-roof houses included. Chain style gets a hedge behind.
+    """
+    import fences as fencesmod
+    line = _galicia_front_line(a, d, Le, A, D, L2, half)
+    if line is None:
+        return []
+    centre, along, toward_house, depth = line
+    yaw = round(math.degrees(dmath.atan2(along[1], along[0])) % 360.0, 1)
+    style = fencesmod.galicia_cierre(spec.seed, depth, local=local)
+    panel_m = fencesmod.PANEL_M
+    height = fencesmod.FR_HEIGHTS[style]
+    group = "fr_fence_" + style
+    # Door / portón gaps projected onto the house-wall axis.
+    gaps = [float(dnp.matmul(a + along * (Le * f) - centre, along))]
+    gap_half = 2.0 if style == "gl_block" else 1.7
+    if driveway:
+        gaps.append(float(dnp.matmul(a + along * (Le * (0.82 if f <= 0.5 else 0.18)) - centre, along)))
+        gap_half = max(gap_half, 2.0)
+    n = max(1, int(math.ceil((Le + 4.0) / panel_m)))
+    # Cull slightly inside the placement offset so panels on the finca line are kept
+    # (US FENCE_CLEAR_M=2.0 would wipe every Galician muro that sits ~1 m off the asphalt).
+    cull_m = max(0.5, GALICIA_ROAD_CLEAR_M - 0.2)
+    rows = []
+    for k in range(n):
+        sk = (k - (n - 1) / 2) * panel_m
+        if any(abs(sk - g) < gap_half for g in gaps):
+            continue
+        p = centre + along * sk
+        if roads is not None and len(roads[0]):
+            ends = np.array([p - along * (panel_m / 2), p, p + along * (panel_m / 2)])
+            fast.require(0, "points_near_segments")
+            if np.asarray(fast._ef.points_near_segments(ends, np.ascontiguousarray(roads[0], np.float64),
+                                                        np.ascontiguousarray(roads[1], np.float64),
+                                                        np.asarray(roads[2], np.float64) + cull_m)).any():
+                continue
+        rank = round(_hash01(spec.seed, "es-fr", k), 3)
+        rows.append([group, round(float(p[0]), 2), round(float(p[1]), 2), round(float(z), 2),
+                     yaw, 1.0, height, rank])
+        if style == "gl_chain":
+            # Privacy hedge on the plot side (toward the house).
+            hp = p + toward_house * GALICIA_HEDGE_IN_M
+            h_h = 1.8 + 0.18 * dmath.sin(float(hp.sum()) * 0.7)
+            rows.append([fencesmod.G_HEDGE, round(float(hp[0]), 2), round(float(hp[1]), 2),
+                         round(float(z), 2), yaw, 1.0, h_h, rank])
     return rows
 
 
@@ -6598,6 +6888,8 @@ def road_tile_items(
                         "source": "local",
                     }
                 )
+    import site_buildings
+    site_buildings.patch_items(items, frame, x0, y0)
     return items, custom
 
 

@@ -122,7 +122,8 @@ VERSION = 2                     # pipeline version: bump when what a cell's laye
 # roads 9: OpenStreetMap's busways appended (osmtags.busway_features). Overture emits none, as with raceways.
 # (osmtags.is_outline, a raceway that is a circuit site's outline left out, GitHub #1010: as #184, only cells fetched
 # after it; the cached ones with the next Overture release bump)
-LAYER_VERSIONS = {"roads": 9}
+# buildings 1: OSM source_tags on each footprint (citywalls / fortification buildings: barrier=city_wall, ...)
+LAYER_VERSIONS = {"roads": 9, "buildings": 1}
 LANE_CONTEXT_CELLS = 16       # neighbour cells' raw road layers kept for slip-road mouths (lanesections.split's context)
 # (LidarBC's measured canopy heights, maprasters.bc_canopy, are opt-in: BNE_BC_CANOPY=1 fills cells built after it;
 # no canopy version bump, which would fetch every player's canopy cells again)
