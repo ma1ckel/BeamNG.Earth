@@ -1,8 +1,9 @@
-"""Phase B: Galician yard cierre along house footprint edges (not radial zig-zag).
+"""Galician yard cierre along house footprint edges (not radial zig-zag).
 
-When PhotoPaving confirms a fence around a dwelling, place gl_* panels on the
-non-street sides, offset outward from each footprint edge — parallel to the
-finca wall, like site_fences / 43B. Street front remains doors/_galicia_front_fence.
+Gate: if PNOA confirms a muro on *at least one* face (often the street-side
+shadow), close the non-street perimeter. Faces perpendicular to the sun rarely
+cast a usable nadir shadow — they still get a muro once any face is confirmed.
+Street front is owned by galicia_roadside (verge), not this module.
 BNE_GALICIA_PERIMETER=off disables.
 """
 import logging
@@ -29,7 +30,7 @@ MIN_EDGE_M = 3.5
 GAP_HALF_M = 1.8
 # Offset of the cierre from the drawn house wall toward the yard / neighbours.
 YARD_OUT_M = 3.5
-ROAD_CLEAR_M = 1.0   # match buildings.GALICIA_ROAD_CLEAR — murros sit near the verge
+ROAD_CLEAR_M = 2.75  # match galicia_roadside — keep murros clear of the white line
 EDGE_PROBE_SCORE = 0.38   # per-edge photo confirm (softer than full ring)
 
 
@@ -130,22 +131,89 @@ def _outward_normal(a, b, centroid):
     return t, n
 
 
+def _street_front_is_apron(photo, ring, street_dir):
+    """True when the street-facing setback is an open paved apron (no cierre)."""
+    if photo is None or street_dir is None:
+        return False
+    import streetfront
+    ring = np.asarray(ring, np.float64)[:, :2]
+    if len(ring) < 3:
+        return False
+    c = ring.mean(0)
+    sd = _unit(street_dir)  # house → road
+    cos_cut = math.cos(math.radians(STREET_HALF_DEG))
+    for i in range(len(ring)):
+        a, b = ring[i], ring[(i + 1) % len(ring)]
+        if float(np.hypot(*(b - a))) < MIN_EDGE_M:
+            continue
+        _, outward = _outward_normal(a, b, c)
+        if float(np.dot(outward, sd)) <= cos_cut:
+            continue  # not street-facing
+        mid = 0.5 * (a + b)
+        probe = mid + outward * 1.2  # into the setback, toward the road
+        if streetfront.looks_like_paved_apron(photo, probe, -outward, depth=8.0):
+            return True
+    return False
+
+
 def _edge_photo_ok(photo, a, b, outward, yard_out):
     """True if the orthophoto shows a fence along this edge (or photo unavailable)."""
     if photo is None or not hasattr(photo, "fence_score"):
         return True
+    import streetfront
     mid = 0.5 * (np.asarray(a, np.float64) + np.asarray(b, np.float64))
     probe = mid + outward * yard_out
+    if streetfront.looks_like_paved_apron(photo, probe, outward, depth=max(4.0, yard_out + 2.0)):
+        return False
+    if streetfront.looks_like_road_paint(photo, probe, outward):
+        return False
+    hit = streetfront.has_street_fence(photo, probe, outward, depth=max(4.0, yard_out + 2.0))
+    if hit is False:
+        return False
+    if hit is True:
+        return True
     s = float(photo.fence_score(np.array([probe - outward * 1.0]),
                                 np.array([outward]))[0])
     return s >= EDGE_PROBE_SCORE
 
 
-def edge_arcs(ring, street_dir, photo=None, yard_out=YARD_OUT_M):
+def _edge_hard_reject(photo, a, b, outward, yard_out):
+    """True for open apron / road paint — missing shadow alone is not a reject."""
+    if photo is None or not hasattr(photo, "sample"):
+        return False
+    import streetfront
+    mid = 0.5 * (np.asarray(a, np.float64) + np.asarray(b, np.float64))
+    probe = mid + outward * yard_out
+    if streetfront.looks_like_paved_apron(photo, probe, outward, depth=max(4.0, yard_out + 2.0)):
+        return True
+    if streetfront.looks_like_road_paint(photo, probe, outward):
+        return True
+    return False
+
+
+def _any_face_photo_ok(photo, ring, yard_out=YARD_OUT_M):
+    """True when at least one footprint face has PNOA muro confirmation (incl. street)."""
+    if photo is None or not hasattr(photo, "fence_score"):
+        return False
+    ring = np.asarray(ring, np.float64)[:, :2]
+    if len(ring) < 3:
+        return False
+    c = ring.mean(0)
+    for i in range(len(ring)):
+        a, b = ring[i], ring[(i + 1) % len(ring)]
+        if float(np.hypot(*(b - a))) < MIN_EDGE_M:
+            continue
+        _, outward = _outward_normal(a, b, c)
+        if _edge_photo_ok(photo, a, b, outward, yard_out):
+            return True
+    return False
+
+
+def edge_arcs(ring, street_dir, photo=None, yard_out=YARD_OUT_M, close_all=False):
     """Polylines parallel to each non-street footprint edge, offset outward by yard_out.
 
-    Unlike the old radial ring, every segment is colinear with a house wall — so the
-    muro follows the finca line (same idea as cadastral site_fences / 43B).
+    close_all: after any face has PNOA confirmation, place every non-street edge
+    (except hard apron/paint rejects). Perpendicular faces rarely show shadow.
     """
     ring = np.asarray(ring, np.float64)[:, :2]
     if len(ring) < 3:
@@ -161,8 +229,11 @@ def edge_arcs(ring, street_dir, photo=None, yard_out=YARD_OUT_M):
             continue
         tangent, outward = _outward_normal(a, b, c)
         if sd is not None and float(np.dot(outward, sd)) > cos_cut:
-            continue  # street front — doors/_galicia_front_fence owns that side
-        if not _edge_photo_ok(photo, a, b, outward, yard_out):
+            continue  # street front — galicia_roadside owns the verge
+        if close_all:
+            if _edge_hard_reject(photo, a, b, outward, yard_out):
+                continue
+        elif not _edge_photo_ok(photo, a, b, outward, yard_out):
             continue
         a2 = a + outward * yard_out
         b2 = b + outward * yard_out
@@ -170,10 +241,34 @@ def edge_arcs(ring, street_dir, photo=None, yard_out=YARD_OUT_M):
     return arcs
 
 
+def _centre_on_road(centre, tangent, panel_m, roads):
+    """True when the panel footprint sits on a carriageway (same cull as before)."""
+    if roads is None or not len(roads[0]):
+        return False
+    ends = np.array([centre - tangent * (panel_m / 2), centre,
+                     centre + tangent * (panel_m / 2)])
+    try:
+        import fast
+        fast.require(0, "points_near_segments")
+        return bool(np.asarray(fast._ef.points_near_segments(
+            ends, np.ascontiguousarray(roads[0], np.float64),
+            np.ascontiguousarray(roads[1], np.float64),
+            np.asarray(roads[2], np.float64) + ROAD_CLEAR_M)).any())
+    except Exception:
+        halfs = np.asarray(roads[2], np.float64) + ROAD_CLEAR_M
+        for s, e, h in zip(roads[0], roads[1], halfs):
+            ab = e - s
+            L2 = float(np.dot(ab, ab)) or 1.0
+            t = float(np.clip(np.dot(centre - s, ab) / L2, 0.0, 1.0))
+            if float(np.hypot(*(centre - (s + t * ab)))) < float(h):
+                return True
+        return False
+
+
 def _panels_along(arc, style, z, seed, inward=None, roads=None):
-    """Forest rows of gl_* panels (and optional hedge) along an open arc."""
+    """gl_* A→B segments along an open arc (hedges stay discrete panels)."""
     import fences as fencesmod
-    pending = []
+    out = []
     for a, b in zip(arc[:-1], arc[1:]):
         d = b - a
         length = float(np.hypot(*d))
@@ -181,48 +276,53 @@ def _panels_along(arc, style, z, seed, inward=None, roads=None):
             continue
         count = max(1, int(math.ceil(length / fencesmod.PANEL_M)))
         tangent = d / length
+        cands = []
         for i in range(count):
             centre = a + d * ((i + 0.5) / count)
             panel_m = length / count
-            along = float(np.dot(centre - arc[0], tangent))
+            along = float(np.dot(centre - a, tangent))
             mid = 0.5 * length
             if length > 8.0 and abs(along - mid) < GAP_HALF_M:
+                cands.append(None)
                 continue
-            if roads is not None and len(roads[0]):
-                ends = np.array([centre - tangent * (panel_m / 2), centre,
-                                 centre + tangent * (panel_m / 2)])
-                try:
-                    import fast
-                    fast.require(0, "points_near_segments")
-                    if np.asarray(fast._ef.points_near_segments(
-                            ends, np.ascontiguousarray(roads[0], np.float64),
-                            np.ascontiguousarray(roads[1], np.float64),
-                            np.asarray(roads[2], np.float64) + ROAD_CLEAR_M)).any():
-                        continue
-                except Exception:
-                    # Fallback: keep panel if fast unavailable (tests without .so).
-                    halfs = np.asarray(roads[2], np.float64) + ROAD_CLEAR_M
-                    skip = False
-                    for s, e, h in zip(roads[0], roads[1], halfs):
-                        ab = e - s
-                        L2 = float(np.dot(ab, ab)) or 1.0
-                        t = float(np.clip(np.dot(centre - s, ab) / L2, 0.0, 1.0))
-                        if float(np.hypot(*(centre - (s + t * ab)))) < float(h):
-                            skip = True
-                            break
-                    if skip:
-                        continue
-            pending.append(fencesmod._french_panel_row(style, centre, tangent, panel_m))
+            if _centre_on_road(centre, tangent, panel_m, roads):
+                cands.append(None)
+                continue
+            cands.append((centre, panel_m))
+        n = len(cands)
+        i = 0
+        while i < n:
+            if cands[i] is None:
+                i += 1
+                continue
+            j = i
+            while j < n and cands[j] is not None:
+                j += 1
+            c0, pm0 = cands[i]
+            c1, pm1 = cands[j - 1]
+            p0 = c0 - tangent * (pm0 / 2.0)
+            p1 = c1 + tangent * (pm1 / 2.0)
+            if callable(z):
+                z0 = float(z(float(p0[0]), float(p0[1])))
+                z1 = float(z(float(p1[0]), float(p1[1])))
+            else:
+                z0 = z1 = float(z)
+            out.append(fencesmod._french_segment_row(style, p0, z0, p1, z1))
             if style == "gl_chain" and inward is not None:
-                hp = centre + _unit(inward) * 0.70
-                pending.append(fencesmod._french_panel_row("hedge", hp, tangent, fencesmod.HEDGE_STEP_M))
-    if not pending:
-        return []
-    if callable(z):
-        zs = [float(z(r[1], r[2])) for r in pending]
-    else:
-        zs = [float(z)] * len(pending)
-    return fencesmod._forest_rows(pending, zs)
+                hedge_pending = []
+                for k in range(i, j):
+                    centre, _ = cands[k]
+                    hp = centre + _unit(inward) * 0.70
+                    hedge_pending.append(
+                        fencesmod._french_panel_row("hedge", hp, tangent, fencesmod.HEDGE_STEP_M))
+                if hedge_pending:
+                    if callable(z):
+                        zs = [float(z(r[1], r[2])) for r in hedge_pending]
+                    else:
+                        zs = [float(z)] * len(hedge_pending)
+                    out.extend(fencesmod._forest_rows(hedge_pending, zs))
+            i = j
+    return out
 
 
 def _roads_from_lines(lines):
@@ -259,11 +359,7 @@ def rows(items, lines, x0, y0, photo, z_at, frame=None):
     for spec, _gmin, _gmax in items:
         if (spec.min_h or 0.0) > 0.5 or getattr(spec, "pilotis", None):
             continue
-        if getattr(spec, "shop", None) or getattr(spec, "plain", None):
-            continue
-        cls = (spec.cls or "").lower()
-        if cls in ("apartments", "industrial", "warehouse", "garage", "shed", "barn",
-                   "church", "school", "parking", "greenhouse"):
+        if not bld._galicia_fence_building_ok(spec):
             continue
         ring = bld.drawn_ring(spec) + np.array([x0, y0], np.float64)
         area = abs(float(bld._area2(ring[:, :2])))
@@ -280,12 +376,16 @@ def rows(items, lines, x0, y0, photo, z_at, frame=None):
             except Exception:
                 pass
         street_dir = _street_direction(ring, lines)
-        # Photo gate: need a detectable fence somewhere around the house.
-        pts, scores, street_dir = trace_yard_ring(photo, ring, street_dir)
-        if pts is None:
+        # Open plaza / pharmacy apron on the street facade: skip the whole perimeter.
+        if _street_front_is_apron(photo, ring, street_dir):
             continue
-        # Ring photo already confirmed a cierre; place on footprint edges (no per-edge zig-zag).
-        arcs = edge_arcs(ring, street_dir, photo=None, yard_out=YARD_OUT_M)
+        # One face with PNOA shadow is enough — close the rest of the yard.
+        if not _any_face_photo_ok(photo, ring, YARD_OUT_M):
+            # Soft fallback: old ring cover (tests / weak single-edge scores).
+            pts, scores, street_dir = trace_yard_ring(photo, ring, street_dir)
+            if pts is None:
+                continue
+        arcs = edge_arcs(ring, street_dir, photo=photo, yard_out=YARD_OUT_M, close_all=True)
         if not arcs:
             continue
         depth = YARD_OUT_M
@@ -303,6 +403,7 @@ def rows(items, lines, x0, y0, photo, z_at, frame=None):
             inward = c - arc.mean(0)
             out.extend(_panels_along(arc, style, _z, getattr(spec, "seed", 0.5),
                                      inward=inward, roads=roads))
-        log.debug("galicia_perimeter: %s edges style=%s panels+=%d",
-                  getattr(spec, "cls", "?"), style, len(out))
+        n_seg = sum(1 for r in out if str(r[0]).startswith("fr_fence_gl_"))
+        log.debug("galicia_perimeter: %s edges style=%s segments+=%d",
+                  getattr(spec, "cls", "?"), style, n_seg)
     return out

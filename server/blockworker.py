@@ -1668,6 +1668,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             z_at=lambda x, y: roadmeshmod.drawn_ground(
                 frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)], q)))
 
+        if galicia and galicia_photo is None:
+            log.info("galicia fences: tile %s_%s: no orthophoto on disk (PNOA) — zero murros", tx, ty)
+        n_gl_before = sum(1 for r in props if str(r[0]).startswith("fr_fence_gl_"))
         if galicia and galicia_photo is not None:
             try:
                 import galicia_perimeter
@@ -1685,9 +1688,13 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                     items, lines, x0, y0, galicia_photo,
                     lambda x, y: roadmeshmod.drawn_ground(
                         frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)], q),
-                    frame=frame))
+                    frame=frame, existing=props))
             except Exception as ex:
                 log.debug("galicia_roadside: tile %s_%s: %s", tx, ty, ex)
+        n_gl = sum(1 for r in props if str(r[0]).startswith("fr_fence_gl_"))
+        if galicia and n_gl != n_gl_before:
+            log.info("galicia fences: tile %s_%s: +%d gl_* segments (photo=%s)",
+                     tx, ty, n_gl - n_gl_before, galicia_photo is not None)
         props.extend(buildingsmod.toll_booth_rows(items, x0, y0))
         drives.extend(buildingsmod.garage_drives(items, lines, x0, y0))
         chunks += drives

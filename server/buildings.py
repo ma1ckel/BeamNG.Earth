@@ -6107,9 +6107,20 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, galicia_fences=F
                                "n": [[round(float(pp[0]), 3), round(float(pp[1]), 3), 0.0] for pp in pts]})
         driveway = drives is not None and spec.wall and Le >= 7.0
         road_pack = (A, B, SHALF)
-        if galicia_fences and Le >= GALICIA_FENCE_MIN_FRONT_M and not getattr(spec, "pilotis", None) \
-                and not _galicia_site_fence_skip(spec, ring, frame):
-            # Orthophoto can force yes; else GALICIA_FENCE_SHARE hash (False does not suppress).
+        # Street-front gl_* murros: galicia_roadside owns the verge via PNOA shadow.
+        # doors() must not double-place (stacked styles / crooked vs curb), 2026-11-26.
+        _roadside_owns = False
+        try:
+            import galicia_roadside as _gr
+            _roadside_owns = bool(getattr(_gr, "ON", False))
+        except Exception:
+            pass
+        if (GALICIA_FENCES_ON and galicia_fences and not _roadside_owns
+                and Le >= GALICIA_FENCE_MIN_FRONT_M
+                and not getattr(spec, "pilotis", None)
+                and _galicia_fence_building_ok(spec)
+                and not _galicia_site_fence_skip(spec, ring, frame)):
+            # Legacy path when roadside is off: orthophoto True only.
             place = _galicia_want_fence(
                 photo, a, d, Le, A[kseg], D[kseg], L2[kseg], SHALF[kseg], spec.seed)
             if place and callable(z_at):
@@ -6190,7 +6201,11 @@ FENCE_MIN_YARD_M = 2.5      # the front yard at least this deep between the fenc
 FENCE_CLEAR_M = 2.0         # m every piece keeps from any road's edge (a house on a bend or a corner: its fence ran
                             # along one road out across another, GitHub #105 Falcon Drive, Coquitlam)
 # Galician cierres (doors → _galicia_front_fence): denser, closer to the verge, flat roofs allowed.
-GALICIA_FENCE_SHARE = 0.96   # almost every plot has a cierre in rural Galicia
+# Hash inventing disabled (0): Guimaráns / Bugallido pharmacy open aprons got murros with 0.96
+# (2026-11-25). Placement requires orthophoto True — miss a light muro rather than invent walls.
+# BNE_GALICIA_FENCES=off: no procedural street cierres (doors path) at all.
+GALICIA_FENCES_ON = os.environ.get("BNE_GALICIA_FENCES", "on") != "off"
+GALICIA_FENCE_SHARE = 0.0
 # Galician murros sit on the finca line with only a thin grass strip to the asphalt (~0.5–1.2 m).
 # Keep a little clear of the painted edge so panels are not culled / do not sit on the carriageway.
 GALICIA_ROAD_CLEAR_M = 1.15
@@ -6198,6 +6213,19 @@ GALICIA_FENCE_BACK_M = GALICIA_ROAD_CLEAR_M  # alias kept for tests / callers
 GALICIA_FENCE_MIN_YARD_M = 0.6   # min gap between fence and house wall (tight rural setbacks)
 GALICIA_FENCE_MIN_FRONT_M = 6.0  # street wall shorter than this: no cierre (was `narrow` 9 m)
 GALICIA_HEDGE_IN_M = 0.70
+# Building classes that must not get a procedural street cierre (open apron / public frontage).
+GALICIA_FENCE_SKIP_CLS = frozenset({
+    "apartments", "industrial", "warehouse", "garage", "shed", "barn", "church", "school",
+    "parking", "greenhouse", "retail", "commercial", "supermarket", "pharmacy", "office",
+    "hotel", "hospital", "clinic",
+})
+
+
+def _galicia_fence_building_ok(spec):
+    """False for shops / public / non-dwelling footprints — no invented street muro."""
+    if getattr(spec, "shop", None) or getattr(spec, "plain", None):
+        return False
+    return (spec.cls or "").lower() not in GALICIA_FENCE_SKIP_CLS
 
 
 def _galicia_site_fence_skip(spec, ring, frame):
@@ -6240,21 +6268,18 @@ def _galicia_front_line(a, d, Le, A, D, L2, half):
 
 
 def _galicia_want_fence(photo, a, d, Le, A, D, L2, half, seed):
-    """Whether to place a Galician cierre: orthophoto can force yes; else hash share.
+    """Whether to place a Galician street cierre: orthophoto must confirm (True).
 
-    Photo False does NOT suppress: Galician gl_block / plaster murros are light grey in
-    the orthophoto and score as "open lawn" under the dark-valley detector, which was
-    wiping out most of the street-front walls in Firmistáns / Vila Verde.
+    False / None / no photo → no fence. Prefer missing a light muro the detector
+    cannot see over inventing walls on open aprons (Guimaráns pharmacy, 2026-11-25).
+    seed kept for call compatibility; hash share is unused (GALICIA_FENCE_SHARE=0).
     """
     import streetfront
     line = _galicia_front_line(a, d, Le, A, D, L2, half)
     if line is None:
         return False
-    centre, along, toward_house, depth = line
-    detected = streetfront.has_street_fence(photo, centre, toward_house, depth)
-    if detected is True:
-        return True
-    return _hash01(seed, "es-fence") < GALICIA_FENCE_SHARE
+    centre, _along, toward_house, depth = line
+    return streetfront.has_street_fence(photo, centre, toward_house, depth) is True
 
 
 def _panel_ground_z(z_at, x, y, fallback):
@@ -6341,10 +6366,12 @@ def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=N
     # Cull slightly inside the placement offset so panels on the finca line are kept
     # (US FENCE_CLEAR_M=2.0 would wipe every Galician muro that sits ~1 m off the asphalt).
     cull_m = max(0.5, GALICIA_ROAD_CLEAR_M - 0.2)
-    rows = []
+    # Collect surviving centres, then emit A→B segments (same wire as galicia_roadside).
+    cands = []
     for k in range(n):
         sk = (k - (n - 1) / 2) * panel_m
         if any(abs(sk - g) < gap_half for g in gaps):
+            cands.append(None)
             continue
         p = centre + along * sk
         if roads is not None and len(roads[0]):
@@ -6353,22 +6380,44 @@ def _galicia_front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=N
             if np.asarray(fast._ef.points_near_segments(ends, np.ascontiguousarray(roads[0], np.float64),
                                                         np.ascontiguousarray(roads[1], np.float64),
                                                         np.asarray(roads[2], np.float64) + cull_m)).any():
+                cands.append(None)
                 continue
-        rank = round(_hash01(spec.seed, "es-fr", k), 3)
         pz = _panel_ground_z(z_at, float(p[0]), float(p[1]), z)
         if pz is None:
+            cands.append(None)
             continue
-        rows.append([group, round(float(p[0]), 2), round(float(p[1]), 2), round(pz, 2),
-                     yaw, 1.0, height, rank])
+        cands.append((p, pz))
+    rows = []
+    i, nc = 0, len(cands)
+    while i < nc:
+        if cands[i] is None:
+            i += 1
+            continue
+        j = i
+        while j < nc and cands[j] is not None:
+            j += 1
+        p0, _z0 = cands[i]
+        p1, _z1 = cands[j - 1]
+        a0 = p0 - along * (panel_m / 2.0)
+        a1 = p1 + along * (panel_m / 2.0)
+        z0 = _panel_ground_z(z_at, float(a0[0]), float(a0[1]), z)
+        z1 = _panel_ground_z(z_at, float(a1[0]), float(a1[1]), z)
+        if z0 is None or z1 is None:
+            i = j
+            continue
+        rows.append(fencesmod._french_segment_row(style, a0, z0, a1, z1))
         if style == "gl_chain":
-            # Privacy hedge on the plot side (toward the house).
-            hp = p + toward_house * GALICIA_HEDGE_IN_M
-            h_h = 1.8 + 0.18 * dmath.sin(float(hp.sum()) * 0.7)
-            hz = _panel_ground_z(z_at, float(hp[0]), float(hp[1]), z)
-            if hz is None:
-                continue
-            rows.append([fencesmod.G_HEDGE, round(float(hp[0]), 2), round(float(hp[1]), 2),
-                         round(hz, 2), yaw, 1.0, h_h, rank])
+            for k in range(i, j):
+                p, _ = cands[k]
+                hp = p + toward_house * GALICIA_HEDGE_IN_M
+                h_h = 1.8 + 0.18 * dmath.sin(float(hp.sum()) * 0.7)
+                hz = _panel_ground_z(z_at, float(hp[0]), float(hp[1]), z)
+                if hz is None:
+                    continue
+                rank = round(_hash01(spec.seed, "es-fr", k), 3)
+                rows.append([fencesmod.G_HEDGE, round(float(hp[0]), 2), round(float(hp[1]), 2),
+                             round(hz, 2), yaw, 1.0, h_h, rank])
+        i = j
     return rows
 
 

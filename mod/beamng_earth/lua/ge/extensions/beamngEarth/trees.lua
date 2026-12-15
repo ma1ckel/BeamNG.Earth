@@ -413,8 +413,11 @@ M.GROUP_MAX_M.chainlink = 800
 M.GROUP_MAX_M.noisewall = 2000
 for group, asset in pairs(require('beamngEarth/frFenceAssets')) do
   M.CATALOG[group] = { asset }
-  M.GROUP_MAX_M[group] = 320
+  -- Street furniture lead: show Galician murros as far as poles/doors (320 m was short on open roads).
+  M.GROUP_MAX_M[group] = group:match('^fr_fence_gl_') and 700 or 500
   M.ONE_SPELLING[group] = true
+  -- Rigid panels: wind deformation can collapse thin custom meshes to invisible ribbons.
+  if group:match('^fr_fence') or group == 'fr_gate_wood' then M.NO_WIND = M.NO_WIND or {}; M.NO_WIND[group] = true end
 end
 M.CATALOG.fr_hedge = { M.CATALOG.shrub[1] } -- Stock East Coast USA broadleaf shrub.
 M.CATALOG.fr_fence_hedge = M.CATALOG.fr_hedge -- Older server rows still use the same stock bush.
@@ -852,25 +855,41 @@ function M.typeName(shape, solid)
   return 'bngEarthTree_' .. shape:gsub('[^%w]', '_') .. (solid and '' or '_n')
 end
 
-local function itemType(shape, solid)
+local function itemType(shape, solid, group)
   local key = solid and shape or (shape .. '#n')
   local d = types[key]
   if d then return d end
   local name = M.typeName(shape, solid)
   d = scenetree.findObject(name)
   if not d then
+    local dae = shape .. '.dae'
+    if FS and not FS:fileExists(dae) and not M.missingShapes[shape] then
+      M.missingShapes[shape] = true
+      log('W', 'beamngEarth.trees', 'missing shape file ' .. dae)
+    end
     d = (worldEditorCppApi and worldEditorCppApi.createObject) and worldEditorCppApi.createObject('TSForestItemData')
       or createObject('TSForestItemData')
     if not d then return nil end
-    d:setField('shapeFile', 0, shape .. '.dae')
+    d:setField('shapeFile', 0, dae)
     d:setField('collidable', 0, solid and '1' or '0')
-    d:setField('windScale', 0, '0.4'); d:setField('branchAmp', 0, '0.1'); d:setField('detailAmp', 0, '0.2')
+    -- Fences/gates: no wind. Tree wind on thin custom DAEs can zero their rendered volume.
+    local noWind = (group and M.NO_WIND and M.NO_WIND[group])
+      or shape:find('fr_fence', 1, true) or shape:find('fr_gate', 1, true)
+    if noWind then
+      d:setField('windScale', 0, '0'); d:setField('branchAmp', 0, '0'); d:setField('detailAmp', 0, '0')
+    else
+      d:setField('windScale', 0, '0.4'); d:setField('branchAmp', 0, '0.1'); d:setField('detailAmp', 0, '0.2')
+    end
     d:registerObject(name)
     if Sim and Sim.getDataBlockSet then Sim.getDataBlockSet():addObject(d) end
   end
   types[key] = d
   return d
 end
+M.missingShapes = M.missingShapes or {}
+M.NO_WIND = M.NO_WIND or {}
+M.glFenceMade = 0
+M.glFenceSegs = 0
 
 -- The variant of a group for an item of height h: those within 0.8 .. 1.25 of it (else 0.6 .. 1.6), picked by the
 -- item's rank; else the nearest. Returns shape, scale.
@@ -938,7 +957,17 @@ function M.flatten(rows, stride)
     f[b + F_YAW], f[b + F_SCALE], f[b + F_HEIGHT], f[b + F_RANK] = r[F_YAW] or 0, r[F_SCALE] or 1, r[F_HEIGHT] or 10,
       r[F_RANK] or 0
     if s > M.STRIDE and type(r) == 'table' then
-      for j = M.STRIDE + 1, s do f[b + j] = type(r[j]) == 'number' and r[j] or 0 end
+      -- Missing end fields (discrete 8-col props in a stride-11 tile): copy x,y,z so the
+      -- client does not treat (0,0,0) as a segment endpoint and draw toward the ENU origin.
+      for j = M.STRIDE + 1, s do
+        if type(r[j]) == 'number' then
+          f[b + j] = r[j]
+        elseif j <= 11 then
+          f[b + j] = f[b + (j - 8)]  -- 9→x, 10→y, 11→z
+        else
+          f[b + j] = 0
+        end
+      end
     end
   end
   return f, n
@@ -1015,9 +1044,33 @@ end
 -- thousands a second while a forest loads. Every item sets the whole rotation and the position: nothing of the item
 -- before stays.
 local itemMat, itemVec, itemPos = nil, nil, nil
+-- Galician murros as TSStatic (not Forest): Forest loads the DAEs but items stay invisible in-game
+-- (Guimaráns 2026-11-26). Segment protocol: one geotile row A→B → N TSStatic panels along the line.
+local GL_PANEL_M = 2.2
+local function isGlFence(group)
+  return group and tostring(group):match('^fr_fence_gl_') ~= nil
+end
+local function isGlMade(it)
+  return type(it) == 'number' or type(it) == 'table'
+end
+local function makeGlFenceStatic(shape, sc, yawDeg)
+  local o = createObject('TSStatic')
+  if not o then return nil end
+  o:setField('shapeName', 0, shape .. '.dae')
+  o:setField('collisionType', 0, 'Visible Mesh Final')
+  o:setField('decalType', 0, 'None')
+  o:setField('dynamic', 0, 'true')
+  o.canSave = false
+  local s = math.max(0.3, tonumber(sc) or 1)
+  o:setScale(vec3(s, s, s))
+  local yaw = -math.rad(yawDeg or 0)
+  local qz, qw = math.sin(yaw * 0.5), math.cos(yaw * 0.5)
+  o:setPosRot(itemPos.x, itemPos.y, itemPos.z, 0, 0, qz, qw)
+  o:registerObject('')
+  if scenetree.MissionGroup then scenetree.MissionGroup:addObject(o) end
+  return o:getID()
+end
 local function makeItem(fd, t, i, shape, sc, solid, group, variant)
-  local d = itemType(shape, vienna.faceSolid(group, townsigns.faceSolid(group, solid)))
-  if not d then M.errors = M.errors + 1; return nil end
   if not itemMat then itemMat, itemVec, itemPos = MatrixF(true), vec3(0, 0, 0), vec3(0, 0, 0) end
   local m = itemMat
   -- setFromEuler turns clockwise (the engine's headings): a row's yaw (counter-clockwise from +x, the server's) is
@@ -1033,6 +1086,60 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
   else
     itemPos:set(f[b + F_X], f[b + F_Y], f[b + F_Z])
   end
+  local yawDeg = f[b + F_YAW] + yawAdd
+  if isGlFence(group) then
+    -- Server coords are tile ENU metres: [x0,y0,z0 … x1,y1,z1]. Geotile placement maps them to world.
+    local x0, y0, z0 = itemPos.x, itemPos.y, itemPos.z
+    local x1, y1, z1 = x0, y0, z0
+    -- Raw (pre-placement) length: real segments differ; discrete panels pad end=start (len≈0).
+    local rawLen = 0
+    if t.s >= 11 and type(f[b + 9]) == 'number' then
+      local dxr = f[b + 9] - f[b + F_X]
+      local dyr = f[b + 10] - f[b + F_Y]
+      rawLen = math.sqrt(dxr * dxr + dyr * dyr)
+    end
+    if rawLen > 0.5 then
+      x1, y1, z1 = f[b + 9], f[b + 10], f[b + 11]
+      if t.geo and t.madePl then
+        x1, y1, z1 = geotile.apply(t.madePl, x1, y1, z1)
+      end
+    end
+    local dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+    local len = math.sqrt(dx * dx + dy * dy)
+    local n = 1
+    if len > 0.5 then
+      n = math.max(1, math.floor(len / GL_PANEL_M + 0.5))
+    end
+    local ids = {}
+    for k = 1, n do
+      local u = (k - 0.5) / n
+      itemPos:set(x0 + dx * u, y0 + dy * u, z0 + dz * u)
+      local id = makeGlFenceStatic(shape, sc, yawDeg)
+      if id then ids[#ids + 1] = id end
+    end
+    if #ids == 0 then
+      M.errors = M.errors + 1
+      if not M.fenceSpawnLogged then
+        M.fenceSpawnLogged = true
+        log('W', 'beamngEarth.trees', 'gl fence TSStatic failed: ' .. tostring(group) .. ' ' .. tostring(shape))
+      end
+      return nil
+    end
+    M.made = M.made + #ids
+    M.glFenceMade = (M.glFenceMade or 0) + #ids
+    M.glFenceSegs = (M.glFenceSegs or 0) + 1
+    if M.glFenceSegs == 1 then
+      log('I', 'beamngEarth.trees',
+        'gl fence segment path active (' .. tostring(group) .. ' n=' .. tostring(n) .. ')')
+    end
+    if M.onKeepupItem then M.onKeepupItem(t, i, group, itemPos.x, itemPos.y) end
+    pop[shape] = (pop[shape] or 0) + #ids
+    local sb = spellBase[shape] or shape
+    basePop[sb] = (basePop[sb] or 0) + #ids
+    return ids
+  end
+  local d = itemType(shape, vienna.faceSolid(group, townsigns.faceSolid(group, solid)), group)
+  if not d then M.errors = M.errors + 1; return nil end
   if t.s >= 17 and type(f[b + 17]) == 'number' then
     -- Guardrails carry their orthonormal world-space basis; local X follows the road chord. (A geotile's: in its
     -- frame, turned by its placement's rotation.)
@@ -1047,12 +1154,20 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
     m:setPosition(itemPos)
   else
     -- Existing props use a flat yaw (counter-clockwise in server coordinates).
-    itemVec:set(0, 0, -math.rad(f[b + F_YAW] + yawAdd))
+    itemVec:set(0, 0, -math.rad(yawDeg))
     m:setFromEuler(itemVec)
     m:setPosition(itemPos)
   end
   local ok, it = pcall(function() return fd:createNewItem(d, m, sc) end)
-  if not ok then M.errors = M.errors + 1; return nil end
+  if not ok or not it then
+    M.errors = M.errors + 1
+    if group and tostring(group):match('^fr_fence') and not M.fenceSpawnLogged then
+      M.fenceSpawnLogged = true
+      log('W', 'beamngEarth.trees', 'fence spawn failed: ' .. tostring(group) .. ' ' .. tostring(shape)
+        .. ' err=' .. tostring(it))
+    end
+    return nil
+  end
   local body = vienna.body(group) or townsigns.body(group)
   if body then
     local pair = vienna.addBody(fd, it, spelled(body, variant), m, sc, solid, itemType)
@@ -1067,7 +1182,29 @@ local function makeItem(fd, t, i, shape, sc, solid, group, variant)
 end
 
 local function removeItem(fd, it, shape)
-  if not vienna.remove(fd, it) then pcall(function() fd:removeItem(it) end) end
+  -- Galician murro TSStatic: made[] holds one id or a list of ids (segment → N panels).
+  if isGlMade(it) then
+    local n = 0
+    if type(it) == 'number' then
+      local o = scenetree.findObjectById(it)
+      if o then pcall(function() o:delete() end) end
+      n = 1
+    else
+      for _, id in ipairs(it) do
+        local o = scenetree.findObjectById(id)
+        if o then pcall(function() o:delete() end) end
+        n = n + 1
+      end
+    end
+    M.removed = M.removed + math.max(n, 1)
+    if shape then
+      pop[shape] = math.max((pop[shape] or 1) - math.max(n, 1), 0)
+      local b = spellBase[shape] or shape
+      basePop[b] = math.max((basePop[b] or 1) - math.max(n, 1), 0)
+    end
+    return
+  end
+  if not vienna.remove(fd, it) then pcall(function() if fd then fd:removeItem(it) end end) end
   M.removed = M.removed + 1
   if shape then
     pop[shape] = math.max((pop[shape] or 1) - 1, 0)
@@ -1650,7 +1787,8 @@ function M.update(anchorId, player, view, frameMs, fill)
         if budget <= 0 or elapsed() > limit then dirty = true; return end
         local sh = t.madeShape[i]
         if not sh or allow(sh) then
-          if fd then removeItem(fd, it, sh) end
+          -- TSStatic murros (id or id list) delete without a Forest; Forest items need fd.
+          if isGlMade(it) or fd then removeItem(fd, it, sh) end
           t.made[i], t.solid[i], t.madeShape[i] = nil, nil, nil
           liveItems = liveItems - 1
           budget = budget - 1
@@ -1842,8 +1980,15 @@ function M.update(anchorId, player, view, frameMs, fill)
           local sh, sc = shapeOf(t, i)
           if budget <= 0 then stop(t, i, skipped, want, band, near); return end
           if allow(sh) then
-            local d = data()
-            if not d then stop(t, i, skipped, want, band, near); return end      -- (a new Forest: next frame)
+            -- Galician murros: TSStatic list, no Forest slot required (Forest drew them invisible).
+            local gl = isGlFence(g)
+            local d = nil
+            if not gl then
+              d = data()
+              if not d then stop(t, i, skipped, want, band, near); return end      -- (a new Forest: next frame)
+            elseif t.made[i] and not isGlMade(t.made[i]) then
+              d = data()   -- replacing a leftover Forest item with a TSStatic
+            end
             if t.made[i] then removeItem(d, t.made[i], t.madeShape[i]); budget = budget - 1; liveItems = liveItems - 1 end  -- solid <-> not
             t.made[i] = makeItem(d, t, i, sh, sc, solid, g, t.variant)
             if t.made[i] then liveItems = liveItems + 1 end
@@ -1872,8 +2017,8 @@ function M.update(anchorId, player, view, frameMs, fill)
         elseif r >= want and t.made[i] then
           if budget <= 0 then stop(t, i, skipped, want, band, near); return end
           if allow(t.madeShape[i] or '') then
-            local d = data()
-            if not d then stop(t, i, skipped, want, band, near); return end
+            local d = isGlMade(t.made[i]) and nil or data()
+            if d == nil and not isGlMade(t.made[i]) then stop(t, i, skipped, want, band, near); return end
             removeItem(d, t.made[i], t.madeShape[i])
             t.made[i], t.solid[i], t.madeShape[i] = nil, nil, nil
             liveItems = liveItems - 1
@@ -1908,7 +2053,9 @@ function M.clear()
   for _, t in pairs(tiles) do
     local f = t.forestId and scenetree.findObjectById(t.forestId)
     local fd = f and f:getData()
-    for i, it in pairs(t.made) do if fd then removeItem(fd, it, t.madeShape[i]) end end
+    for i, it in pairs(t.made) do
+      if isGlMade(it) or fd then removeItem(fd, it, t.madeShape[i]) end
+    end
     releaseForest(t)
   end
   tiles, tileList, tileAt, frameN, dirty, lastPass = {}, {}, {}, 0, true, nil
@@ -1922,6 +2069,7 @@ function M.reset()
   everMade, everN, savedN = {}, 0, 0
   dirty, lastPass = true, nil
   liveItems = 0
+  M.glFenceMade, M.glFenceSegs = 0, 0
 end
 
 -- Every tile's items counted (the old status loop; the tests check the running count against it).
@@ -1997,7 +2145,8 @@ function M.status()
   end
   if M.COUNT_ITEMS then items = liveItems else items = M.countItems() end
   return { tiles = n, items = items, pending = pending, made = M.made, removed = M.removed, errors = M.errors,
-    geoMoved = M.geoMoved, geoFlushed = M.geoFlushed }   -- (geotiles: placed again at a rebase, made again)
+    geoMoved = M.geoMoved, geoFlushed = M.geoFlushed,  -- (geotiles: placed again at a rebase, made again)
+    glFences = M.glFenceMade or 0, glFenceSegs = M.glFenceSegs or 0 }
 end
 
 return M

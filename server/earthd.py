@@ -3328,7 +3328,7 @@ class Server:
                         lambda x, y: roadmeshmod.drawn_ground(
                             anchor.frame, drawn, np.c_[np.atleast_1d(x), np.atleast_1d(y)],
                             self.anchor_q(anchor)),
-                        frame=anchor.frame))
+                        frame=anchor.frame, existing=props))
                 except Exception as ex:
                     log.debug("galicia_roadside: tile %s_%s: %s", tx, ty, ex)
             props.extend(buildingsmod.toll_booth_rows(items, x0, y0))

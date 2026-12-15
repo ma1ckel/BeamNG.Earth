@@ -15,7 +15,8 @@ M.MAX_S = 600           -- a load never shows longer than this (a tile that cann
 M.SEP = '  ·  '
 
 -- The parts in the order shown: key in the progress / the caller's info, the label.
-M.PARTS = { { 'ground', 'ground' }, { 'roads', 'roads & buildings' }, { 'trees', 'trees' }, { 'far', 'distant land' } }
+-- Label is road geotiles (content+skin), not "asphalt vs façades" — buildings ride the same tiles.
+M.PARTS = { { 'ground', 'ground' }, { 'roads', 'road tiles' }, { 'trees', 'trees' }, { 'far', 'distant land' } }
 -- Percent weight per part (2026-11-25): equal layers, not per-tile. Far tiles outnumber road tiles ~15:1, so a
 -- tile sum jumped from ~2% to ~60% when the cached distant land restored while roads were still 4/39. Roads a
 -- little heavier: what you drive on matters more for "how done is this place".

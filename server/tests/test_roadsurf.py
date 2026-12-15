@@ -157,8 +157,9 @@ class RoadSurfTest(unittest.TestCase):
         roadsurf._store_seen.clear()
         with mock.patch.dict(os.environ, {roadsurf._T0_ENV: repr(time.time() + 1)}):
             specs = roads.road_specs(layer())
-            self.assertEqual([s.kind for s in specs][6:], ["paved", "gravel", "paved"])
-            self.assertEqual(specs[8].surf, "asphalt", "a track the photo shows paved")
+            # Track keeps class default dirt even when the aerial says paved (Galicia false asphalt).
+            self.assertEqual([s.kind for s in specs][6:], ["paved", "gravel", "dirt"])
+            self.assertEqual(specs[8].kind, "dirt", "track: photo paved must not promote to asphalt")
             self.assertEqual(len(roadsurf.cell_tags(key)), 1)
             lat0, lon0 = float(f.lonlat[0, 1]), float(f.lonlat[0, 0])
             self.assertEqual(roadsurf.area_tags(lat0, lon0, lat0 + 1e-4, lon0 + 1e-4), roadsurf.cell_tags(key))
@@ -170,7 +171,7 @@ class RoadSurfTest(unittest.TestCase):
         key = mapcells.cell_of(LAT, f.lonlat[0, 0])
         with mock.patch.object(roadsurf, "NOW", True):
             roadsurf.measure_cell(key, f, [])
-            self.assertEqual([s.kind for s in roads.road_specs(layer())][6:], ["paved", "gravel", "paved"])
+            self.assertEqual([s.kind for s in roads.road_specs(layer())][6:], ["paved", "gravel", "dirt"])
             with mock.patch.object(roadsurf, "ON", False):
                 self.assertEqual([s.kind for s in roads.road_specs(layer())][6:], ["paved", "paved", "dirt"])
                 self.assertEqual(roadsurf.cell_tags(key), ())

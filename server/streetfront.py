@@ -26,8 +26,8 @@ PAVER_SURFACES = {"pavers", "pavers_mixed", "slabs", "stone", "brick"}
 
 
 # Orthophoto fence detection (Galicia cierres, phase A): yes/no on the street front.
-FENCE_SCORE_YES = 0.48
-FENCE_SCORE_NO = 0.30
+FENCE_SCORE_YES = 0.42   # was 0.48: soft PNOA shadow valleys (Guimaráns mesh walls) sat in the uncertain band
+FENCE_SCORE_NO = 0.28
 FENCE_REACH_M = 12.0
 FENCE_STEP_M = 0.25
 
@@ -158,10 +158,11 @@ class PhotoPaving:
 
 
 def looks_like_road_paint(photo, centre, outward=None):
-    """True when the probe sits on asphalt / a white edge line, not a plot muro.
+    """True when the probe sits on asphalt or a white edge-line ribbon — not a verge muro.
 
-    From nadir, PNOA edge markings are thin bright ribbons that look like concrete
-    walls. Reject anything that is mostly paved, or a bright band on pavement.
+    Murros sit ~1 m off the carriageway; sampling toward the road is mostly asphalt, so a
+    bare paved_share threshold was rejecting real shadow walls (Guimaráns, 2026-11-26).
+    Only reject: probe on carriageway, or a bright white ribbon on paved pixels.
     """
     if photo is None or not hasattr(photo, "mask"):
         return False
@@ -182,19 +183,152 @@ def looks_like_road_paint(photo, centre, outward=None):
     luma = photo.sample_float(photo.luma, pts)
     paved_share = float(np.mean(paved))
     bright = np.isfinite(luma) & (luma >= 145.0)
-    # White edge line: bright + paved around the curb.
+    # White edge line only: bright ribbon on pavement (not "near asphalt" alone).
     if paved_share >= 0.4 and float(np.mean(bright)) >= 0.4:
         return True
-    if paved_share >= 0.6:
-        return True
     return False
+
+
+def looks_like_dark_wall_body(photo, centre, outward):
+    """True when the verge holds a thick charcoal strip (real muro), not a thin curb line.
+
+    Pharmacy plaza curbs are ~0.5 m of dark paint on concrete; Galician murros / mesh bases
+    are typically ≥0.9 m of near-black in the orthophoto (wall + attached shadow).
+    """
+    if photo is None or not hasattr(photo, "luma"):
+        return False
+    centre = np.asarray(centre, np.float64).reshape(2)
+    outward = np.asarray(outward, np.float64).reshape(2)
+    n = float(np.hypot(*outward)) or 1.0
+    outward = outward / n
+    steps = np.arange(-0.4, 1.5 + 1e-6, 0.2)
+    L = photo.sample_float(photo.luma, centre[None, :] + steps[:, None] * outward[None, :])
+    if np.isfinite(L).sum() < 5:
+        return False
+    # Soft PNOA charcoal (mesh base + shadow) is often L~35–55, not pure black.
+    dark = np.isfinite(L) & (L < 55.0)
+    # Longest run of dark samples (≥ 0.8 m ≈ 4 steps of 0.2 m).
+    best = run = 0
+    for d in dark:
+        run = run + 1 if d else 0
+        best = max(best, run)
+    return best >= 4
+
+
+def looks_like_cast_shadow(photo, centre, outward, reach_m=8.0):
+    """True when a dark valley at the verge has a second inland minimum (projected wall shadow).
+
+    This is the satellite cue for a real muro (Guimaráns mesh wall): charcoal line + shadow
+    band toward the plot. A thin curb on an open plaza usually lacks that second band.
+    Also True for a thick dark wall body flush to a facade (no separated second dip).
+    """
+    if photo is None or not hasattr(photo, "luma"):
+        return False
+    if looks_like_dark_wall_body(photo, centre, outward):
+        return True
+    centre = np.asarray(centre, np.float64).reshape(2)
+    outward = np.asarray(outward, np.float64).reshape(2)
+    n = float(np.hypot(*outward)) or 1.0
+    outward = outward / n
+    reach_m = float(max(3.0, reach_m))
+    steps = np.arange(FENCE_STEP_M, reach_m + 1e-6, FENCE_STEP_M)
+    # Start slightly toward the road so the wall valley sits ahead along +outward.
+    origin = centre - outward * 1.2
+    pts = origin[None, :] + steps[:, None] * outward[None, :]
+    L = photo.sample_float(photo.luma, pts)
+    if np.isfinite(L).sum() < 6:
+        return False
+    fill = float(np.nanmedian(L))
+    Lv = np.where(np.isfinite(L), L, fill)
+    sm = np.convolve(Lv, np.array([1., 2., 1.]) / 4., mode="same")
+    j = int(np.argmin(sm[1:-1])) + 1
+    floor = float(sm[j])
+    left = float(np.median(sm[max(0, j - 6):j])) if j >= 2 else fill
+    right = float(np.median(sm[j + 1:min(len(sm), j + 7)])) if j + 2 <= len(sm) else fill
+    bg = max(left, right, fill)
+    if bg - floor < 12.0 and floor > 70.0:
+        return False
+    # Second minimum inland, separated by a brighter shoulder (not the same wide curb valley).
+    for dj in (2, 3, 4, 5):
+        s = j + dj
+        if not (1 <= s < len(sm) - 1):
+            continue
+        between = sm[j + 1:s]
+        if len(between) == 0 or float(np.max(between)) < floor + 6.0:
+            continue
+        if sm[s] < bg - 8.0 and sm[s] <= sm[s - 1] and sm[s] <= sm[s + 1]:
+            return True
+    return False
+
+
+def looks_like_paved_apron(photo, centre, outward, depth=8.0):
+    """True when the strip from the verge toward the facade is an *open* paved plaza.
+
+    Pharmacies / plazas (Guimaráns Bugallido): deep concrete with no cierre. A dark curb alone
+    must not place a muro. But a real wall that casts an inland shadow (or sits in front of
+    lawn) is NOT an open apron — even if a short gravel strip looks hard from nadir.
+    """
+    if photo is None or not hasattr(photo, "mask"):
+        return False
+    centre = np.asarray(centre, np.float64).reshape(2)
+    outward = np.asarray(outward, np.float64).reshape(2)
+    n = float(np.hypot(*outward)) or 1.0
+    outward = outward / n
+    # Cast shadow / lawn behind the verge → real muro, not an open plaza.
+    if looks_like_cast_shadow(photo, centre, outward, reach_m=max(6.0, float(depth))):
+        return False
+    tangent = np.array([outward[1], -outward[0]], np.float64)
+    depth = float(max(2.0, depth))
+    pts = []
+    for along in (-3.0, -1.5, 0.0, 1.5, 3.0):
+        for d in (0.6, 1.8, 3.5, min(depth * 0.7, 6.0)):
+            pts.append(centre + tangent * along + outward * d)
+    pts = np.asarray(pts, np.float64)
+    green = photo.sample(photo.green, pts)
+    # Lawn soon inland: wall-with-yard, not a pharmacy plaza.
+    if float(np.mean(green)) >= 0.22:
+        return False
+    paved = photo.sample(photo.mask, pts)
+    hard_share = float(np.mean(paved))
+    if hard_share < 0.45:
+        # Fallback: mid-grey low-chroma hardscape (concrete), not brown bare soil.
+        luma = photo.sample_float(photo.luma, pts)
+        rows, cols = photo.rgb.shape[:2]
+        x = np.floor((pts[:, 0] - photo.x0) * cols / photo.size).astype(int)
+        y = np.floor((photo.y0 + photo.size - pts[:, 1]) * rows / photo.size).astype(int)
+        inside = (x >= 0) & (x < cols) & (y >= 0) & (y < rows)
+        rgb = photo.rgb[np.clip(y, 0, rows - 1), np.clip(x, 0, cols - 1)].astype(np.int16)
+        chroma = np.maximum(np.maximum(rgb[:, 0], rgb[:, 1]), rgb[:, 2]) - np.minimum(
+            np.minimum(rgb[:, 0], rgb[:, 1]), rgb[:, 2])
+        ok = inside & np.isfinite(luma)
+        if ok.sum() < 6:
+            return False
+        hard = ok & (luma >= 100.0) & (luma <= 195.0) & (chroma <= 28) & ~green
+        hard_share = float(np.mean(hard[ok]))
+        if hard_share < 0.55:
+            return False
+    # Require deep hardscape (plaza), not a 1–2 m gravel strip in front of a muro.
+    deep = []
+    for along in (-2.0, 0.0, 2.0):
+        for d in (4.0, 5.5, min(depth, 7.0)):
+            deep.append(centre + tangent * along + outward * d)
+    deep = np.asarray(deep, np.float64)
+    deep_paved = float(np.mean(photo.sample(photo.mask, deep)))
+    deep_green = float(np.mean(photo.sample(photo.green, deep)))
+    if deep_green >= 0.20:
+        return False
+    return deep_paved >= 0.40 or hard_share >= 0.60
 
 
 def has_street_fence(photo, centre, outward, depth=None):
     """True / False / None: orthophoto says there is a cierre on this street front.
 
-    None: no photo, or the score is in the uncertain band (caller keeps the hash fallback).
+    None: no photo, or the score is in the uncertain band.
     centre (2,): point on the prospective fence line; outward: unit toward the house.
+
+    Priority: cast/dark wall body yes; road paint never (unless cast); open plaza apron never.
+    Murros ~1 m off asphalt often look "paved" toward the road — cast must win that race
+    (Guimaráns shadow walls, 2026-11-25).
     """
     if photo is None or not hasattr(photo, "fence_score"):
         return None
@@ -202,19 +336,29 @@ def has_street_fence(photo, centre, outward, depth=None):
     outward = np.asarray(outward, np.float64).reshape(2)
     n = float(np.hypot(*outward)) or 1.0
     outward = outward / n
-    # Road edge paint / asphalt must not count as a muro.
-    if looks_like_road_paint(photo, centre, outward):
-        return False
+    reach = FENCE_REACH_M if depth is None else float(np.clip(depth + 2.0, 4.0, FENCE_REACH_M))
+    cast = looks_like_cast_shadow(photo, centre, outward, reach_m=reach)
+    body = looks_like_dark_wall_body(photo, centre, outward)
     # Sample a short strip along the front (±2.5 m) so one noisy pixel does not decide.
     tangent = np.array([outward[1], -outward[0]], np.float64)
     pts = np.array([centre + tangent * t for t in (-2.5, -1.0, 0.0, 1.0, 2.5)])
     outs = np.repeat(outward.reshape(1, 2), len(pts), axis=0)
-    reach = FENCE_REACH_M if depth is None else float(np.clip(depth + 2.0, 4.0, FENCE_REACH_M))
     # Start a little toward the road so the valley is ahead along +outward.
     pts = pts - outs * 1.2
     score = float(np.median(photo.fence_score(pts, outs, reach_m=reach)))
-    if score >= FENCE_SCORE_YES:
+    apron = looks_like_paved_apron(photo, centre, outward, depth if depth is not None else reach)
+    paint = looks_like_road_paint(photo, centre, outward)
+    # Open plaza (pharmacy): deep hardscape without cast/body — never a muro, even if curb scores high.
+    if apron and not (cast or body):
+        return False
+    # Strong valley / cast / charcoal body — verge murros sit next to asphalt.
+    if score >= FENCE_SCORE_YES or cast or body:
+        # Still reject a probe sitting on the carriageway itself.
+        if paint and bool(photo.sample(photo.mask, centre.reshape(1, 2))[0]):
+            return False
         return True
+    if paint:
+        return False
     if score <= FENCE_SCORE_NO:
         return False
     return None

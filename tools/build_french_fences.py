@@ -210,8 +210,8 @@ def build():
         stage = {"baseColorFactor": [*colour, 1.], "roughnessFactor": .66 if metallic else .88,
                  "metallicFactor": metallic}
         if texture:
-            stage["baseColorMap"] = f"{VFS}/fr_houses/{texture}.color.png"
-            stage["normalMap"] = f"{VFS}/fr_houses/{texture}.normal.png"
+            stage["baseColorMap"] = f"{VFS}/fr_houses/{texture}.color.dds"
+            stage["normalMap"] = f"{VFS}/fr_houses/{texture}.normal.dds"
         materials[name] = {"name": name, "mapTo": name, "class": "Material", "version": 1.5, "Stages": [stage],
                            "persistentId": str(uuid.uuid5(uuid.NAMESPACE_URL, "beamng-earth:" + name))}
     (OUT / "main.materials.json").write_text(json.dumps(materials, indent=2) + "\n", encoding="utf-8")

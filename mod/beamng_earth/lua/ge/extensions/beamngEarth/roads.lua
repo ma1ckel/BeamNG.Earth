@@ -151,7 +151,12 @@ M.SIGN_BIAS_M = 50         -- signs after asphalt/sidewalks, before buildings (n
 -- within SURFACE_READY_M of the car are placed. Soft FAR_SHARE / urgent reach was not enough (ROADS_IN_GROUND has no
 -- road mesh in walkQ, so #walkQ==0 let km-away buildings create while the painted carriageway was still missing).
 M.SURFACE_READY_M = 200
-M.DRIVE_READY_MAX_S = 45    -- never deadlock: after this since the last sticky reset, treat as ready
+-- Deadlock escape only: first geotiles here often take 75–90 s (earthd "not ready after 90 s").
+-- Forcing ready at 45 s spawned AI on bare ground while roads were still 1/41 (Guimaráns, 2026-11-25).
+M.DRIVE_READY_MAX_S = 180
+-- Soft bias only (no new locals / no hold inside M.update): LuaJIT caps functions at 60 upvalues;
+-- helpers closed by M.update broke module load (void world, 2026-11-26).
+M.BLD_HOLD_BIAS_M = 900
 -- The governor kind of a walkQ mesh (KIND_SPLIT above), and the far geotiles' parts'.
 function M.walkKind(what)
   if not M.KIND_SPLIT then return 'roadWalk' end
@@ -923,8 +928,8 @@ local function geoRows(key, t, data, replacing)
       if type(data.townsigns) == 'table' then
         require('beamngEarth/townsigns').register(require('beamngEarth/trees'), data.townsigns)
       end
-      require('beamngEarth/trees').onGeoRows('p' .. t.gkey, t.gkey, data.props.items, data.props.groups, nil,
-        t.frame, t.rowPivot or 0, t.anchorObj)
+      require('beamngEarth/trees').onGeoRows('p' .. t.gkey, t.gkey, data.props.items, data.props.groups,
+        tonumber(data.props.stride) or nil, t.frame, t.rowPivot or 0, t.anchorObj)
     end
     require('beamngEarth/nightlights').onRows(key, M.mapRows(pl, data.props.items, 2, 5), data.props.groups)
     t.props = true
@@ -1021,8 +1026,8 @@ function M.onGeoTile(msg, currentAnchor, a)
     -- 2026-10-31)
     local T = require('beamngEarth/trees')
     if type(data.props) == 'table' and type(data.props.items) == 'table' and not T.hasGeo('p' .. old.gkey) then
-      T.onGeoRows('p' .. old.gkey, old.gkey, data.props.items, data.props.groups, nil, old.frame, old.rowPivot or 0,
-        old.anchorObj)
+      T.onGeoRows('p' .. old.gkey, old.gkey, data.props.items, data.props.groups,
+        tonumber(data.props.stride) or nil, old.frame, old.rowPivot or 0, old.anchorObj)
     end
     if type(data.guardrails) == 'table' and type(data.guardrails.items) == 'table' and #data.guardrails.items > 0
         and not T.hasGeo('g' .. old.gkey) then
@@ -1559,7 +1564,8 @@ function M.onTile(msg, currentAnchor, a)
       townsigns.register(trees, data.townsigns)
       townsigns.addSigns(trees, msg.anchorId, data.props.items, data.props.groups)   -- (the trees in front: hidden)
     end
-    require('beamngEarth/trees').onRows(msg.anchorId, 'p' .. tostring(msg.key), data.props.items, data.props.groups)
+    require('beamngEarth/trees').onRows(msg.anchorId, 'p' .. tostring(msg.key), data.props.items, data.props.groups,
+      tonumber(data.props.stride) or nil)
     require('beamngEarth/nightlights').onRows(key, data.props.items, data.props.groups)   -- (the lamps' light)
     tiles[key].props = true
   end
@@ -2723,7 +2729,7 @@ function M.reloadLog() return reloadLog end
 M.SURFACE_FIRST = true
 -- Near-first import bias (2026-11-25): road / walk / walkcol count this much nearer than the same distance's other
 -- meshes; bldcol a smaller step so the order inside a tile is surfaces → building colliders → drawn buildings → rest.
-M.SURFACE_BIAS_M = 100
+M.SURFACE_BIAS_M = 150
 M.BLDCOL_BIAS_M = 40
 -- Also returns the key, and the queue's nearest mesh (m: its key before RENDER_AFTER_M, nil for those left behind; the
 -- DUE test).
@@ -2765,6 +2771,11 @@ function M.nextWalk(q)
       k = math.max(0, k - (M.SIGN_BIAS_M or 0))
     elseif e.what == 'bldcol' then
       k = math.max(0, k - (M.BLDCOL_BIAS_M or 0))
+    end
+    -- Soft near-first: prefer surfaces over façades until the drive corridor is ready (inline: no extra upvalues).
+    if not M.isDriveReady() and (e.what == 'bld' or e.what == 'bld2' or e.what == 'bld3'
+        or e.what == 'bld4' or e.what == 'bldcol') then
+      k = k + (M.BLD_HOLD_BIAS_M or 900)
     end
     if k < bestKey then best, bestKey = i, k end
   end
@@ -2996,10 +3007,6 @@ function M.surfaceReadyAround(aid, x, y, r, baseOk)
   if not M.enabled then return true end
   if driveReadySticky then return true end
   if driveReadySince == nil then driveReadySince = now() end
-  if (now() - driveReadySince) >= (M.DRIVE_READY_MAX_S or 45) * 1000 then
-    driveReadySticky = true
-    return true
-  end
   if baseOk == false then return false end
   if not aid or x == nil or y == nil then return false end
   if anchorId ~= aid then return false end
@@ -3016,22 +3023,31 @@ function M.surfaceReadyAround(aid, x, y, r, baseOk)
       end
     end
   end
+  -- Escape stuck imports only after MAX_S, and only once every near tile already has a skin.
+  -- Never force while geotiles under the car are still missing (45 s used to spawn AI on bare ground).
+  local timedOut = (now() - driveReadySince) >= (M.DRIVE_READY_MAX_S or 180) * 1000
   local function pendingSurface(q)
     return nearKeys[q.key] and (q.what == 'road' or q.what == 'walk' or q.what == 'walkcol' or isSignWhat[q.what])
   end
-  for _, q in ipairs(walkQ) do if pendingSurface(q) then return false end end
-  for _, q in ipairs(parked) do if pendingSurface(q) then return false end end
-  for _, q in ipairs(createQ) do if nearKeys[q.key] then return false end end
+  if not timedOut then
+    for _, q in ipairs(walkQ) do if pendingSurface(q) then return false end end
+    for _, q in ipairs(parked) do if pendingSurface(q) then return false end end
+    for _, q in ipairs(createQ) do if nearKeys[q.key] then return false end end
+  end
   local any = false
   for key in pairs(nearKeys) do
     local t = tiles[key]
+    -- Missing tile under the car: keep waiting (even past timeout).
     if not t or t.ghost then return false end
     any = true
     if M.geo then
       if not t.skin or t.skin.anchor ~= aid then return false end
-      if (t.skin.pending or 0) > 0 then return false end
-      if t.skin.road and not t.road then return false end
-    elseif t.queued and t.queued > 0 then
+      if not timedOut then
+        if (t.skin.pending or 0) > 0 then return false end
+        -- ROADS_IN_GROUND: often no DecalRoad mesh; skin marks the painted carriageway tile.
+        if t.skin.road and not t.road then return false end
+      end
+    elseif not timedOut and t.queued and t.queued > 0 then
       return false
     end
   end

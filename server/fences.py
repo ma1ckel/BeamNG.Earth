@@ -291,6 +291,21 @@ def _french_panel_row(style, centre, direction, length):
             FR_HEIGHTS[style] * length / PANEL_M, 0.)
 
 
+def _french_segment_row(style, p0, z0, p1, z1):
+    """One geotile row: muro from (x0,y0,z0) to (x1,y1,z1). Client places panels along the line.
+
+    Wire: [group, x0, y0, z0, yaw, 1.0, height, rank, x1, y1, z1] (stride 11).
+    """
+    x0, y0 = float(p0[0]), float(p0[1])
+    x1, y1 = float(p1[0]), float(p1[1])
+    yaw = _yaw(x1 - x0, y1 - y0)
+    height = float(FR_HEIGHTS[style])
+    return ["fr_fence_" + style,
+            round(x0, 2), round(y0, 2), round(float(z0), 2),
+            round(yaw, 1) % 360., 1.0, height, 0.0,
+            round(x1, 2), round(y1, 2), round(float(z1), 2)]
+
+
 def in_galicia(lat, lon):
     """True inside the Galicia vernacular-cierre box."""
     la0, lo0, la1, lo1 = GALICIA_BOX

@@ -28,6 +28,17 @@ def rectangle(x0, y0, x1, y1):
     return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float64)
 
 
+class GaliciaSegmentRowTest(unittest.TestCase):
+    def test_french_segment_row_wire(self):
+        row = fences._french_segment_row("gl_block", (1.0, 2.0), 10.0, (5.0, 2.0), 11.0)
+        self.assertEqual(row[0], "fr_fence_gl_block")
+        self.assertEqual(len(row), 11)
+        self.assertEqual(row[1:4], [1.0, 2.0, 10.0])
+        self.assertEqual(row[8:11], [5.0, 2.0, 11.0])
+        self.assertAlmostEqual(row[4], 0.0, places=1)  # eastbound
+        self.assertEqual(row[6], fences.FR_HEIGHTS["gl_block"])
+
+
 class GaliciaCierrePickTest(unittest.TestCase):
     def test_thickness_follows_setback(self):
         # Tight setback → solid block wall most often.
@@ -179,21 +190,57 @@ class GaliciaFrontFenceViaDoorsTest(unittest.TestCase):
         for r in rows:
             self.assertNotAlmostEqual(r[3], house_gmin, places=1)
             self.assertAlmostEqual(r[3], 10.0 + 0.5 * r[1], places=1)
+            if str(r[0]).startswith("fr_fence_gl_") and len(r) >= 11:
+                self.assertAlmostEqual(r[10], 10.0 + 0.5 * r[8], places=1)
 
-    def test_doors_places_galicia_fence_without_eu_details(self):
+    def test_doors_places_galicia_fence_with_photo(self):
+        """Legacy doors front fence only when galicia_roadside is off."""
         ring = rectangle(10., 8., 22., 18.)
         spec = bld.Spec(ring=ring, floors=2, floor_h=3., height=6., roof="flat",
                         roof_mat=bld.ROOF_FLAT, facade=bld.STUCCO, band=None, shop=False,
                         plain=False, seed=0.11, min_h=0., wall=None, door=None, windows=True,
                         steeple=False, porch=False, cls="house", deck=False)
         road = (np.array([(-50.0, 0.0), (200.0, 0.0)]), 4.0, "residential", False)
-        self.assertLess(bld._hash01(spec.seed, "es-fence"), bld.GALICIA_FENCE_SHARE)
-        rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
-                         infer_fences=False, galicia_fences=True,
-                         z_at=lambda x, y: 40.0)
+        fence_y = 4.0 + bld.GALICIA_FENCE_BACK_M
+        photo = OrthoFenceDetectTest()._photo(with_fence=True, fence_y=fence_y)
+        with patch("galicia_roadside.ON", False):
+            rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
+                             infer_fences=False, galicia_fences=True, photo=photo,
+                             z_at=lambda x, y: 40.0)
         fence = [r for r in rows if str(r[0]).startswith("fr_fence_gl_")]
-        self.assertTrue(fence, "Galician cierre must appear via doors() alone")
+        self.assertTrue(fence, "Galician cierre must appear when orthophoto confirms")
         self.assertTrue(any(r[0] == "door" for r in rows))
+
+    def test_doors_skips_galicia_fence_when_roadside_on(self):
+        """PNOA verge is owned by galicia_roadside — doors must not double-place."""
+        ring = rectangle(10., 8., 22., 18.)
+        spec = bld.Spec(ring=ring, floors=2, floor_h=3., height=6., roof="flat",
+                        roof_mat=bld.ROOF_FLAT, facade=bld.STUCCO, band=None, shop=False,
+                        plain=False, seed=0.11, min_h=0., wall=None, door=None, windows=True,
+                        steeple=False, porch=False, cls="house", deck=False)
+        road = (np.array([(-50.0, 0.0), (200.0, 0.0)]), 4.0, "residential", False)
+        fence_y = 4.0 + bld.GALICIA_FENCE_BACK_M
+        photo = OrthoFenceDetectTest()._photo(with_fence=True, fence_y=fence_y)
+        with patch("galicia_roadside.ON", True):
+            rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
+                             infer_fences=False, galicia_fences=True, photo=photo,
+                             z_at=lambda x, y: 40.0)
+        self.assertFalse(any(str(r[0]).startswith("fr_fence_gl_") for r in rows))
+        self.assertTrue(any(r[0] == "door" for r in rows))
+
+    def test_doors_skips_shop_galicia_fence(self):
+        ring = rectangle(10., 8., 22., 18.)
+        spec = bld.Spec(ring=ring, floors=1, floor_h=3., height=3., roof="flat",
+                        roof_mat=bld.ROOF_FLAT, facade=bld.STUCCO, band=None, shop=True,
+                        plain=False, seed=0.11, min_h=0., wall=None, door=None, windows=True,
+                        steeple=False, porch=False, cls="retail", deck=False)
+        road = (np.array([(-50.0, 0.0), (200.0, 0.0)]), 4.0, "residential", False)
+        fence_y = 4.0 + bld.GALICIA_FENCE_BACK_M
+        photo = OrthoFenceDetectTest()._photo(with_fence=True, fence_y=fence_y)
+        rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
+                         infer_fences=False, galicia_fences=True, photo=photo,
+                         z_at=lambda x, y: 40.0)
+        self.assertFalse(any(str(r[0]).startswith("fr_fence_gl_") for r in rows))
 
     def test_doors_skips_galicia_fence_without_z_at(self):
         """No z_at → no street fence (would float on house gmin over a road cut)."""
@@ -287,31 +334,125 @@ class OrthoFenceDetectTest(unittest.TestCase):
         self.assertTrue(streetfront.looks_like_road_paint(photo, centre, out))
         self.assertIs(streetfront.has_street_fence(photo, centre, out, depth=8.0), False)
 
-    def test_no_photo_falls_back_to_hash(self):
+    def test_paved_apron_is_not_a_muro(self):
+        """Pharmacy plaza: concrete from verge to facade — no cierre (Guimaráns)."""
+        import streetfront
+        size, px = 32.0, 128
+        rgb = np.zeros((px, px, 3), np.uint8)
+        fence_y = 8.0
+        for row in range(px):
+            wy = size - (row + 0.5) * size / px
+            if wy >= fence_y + 6.0:
+                rgb[row, :] = (180, 180, 175)      # building roof / pale
+            elif wy >= fence_y - 0.5:
+                rgb[row, :] = (140, 140, 138)      # concrete apron
+            else:
+                rgb[row, :] = (95, 95, 95)         # asphalt
+            # Dark curb line that would otherwise score as a fence valley.
+            if abs(wy - fence_y) <= 0.3:
+                rgb[row, :] = (25, 25, 22)
+        photo = streetfront.PhotoPaving(rgb, 0.0, 0.0, size)
+        centre = np.array([16.0, fence_y])
+        out = np.array([0.0, 1.0])
+        self.assertTrue(streetfront.looks_like_paved_apron(photo, centre, out, depth=8.0))
+        self.assertFalse(streetfront.looks_like_cast_shadow(photo, centre, out, reach_m=8.0))
+        self.assertIs(streetfront.has_street_fence(photo, centre, out, depth=8.0), False)
+
+    def test_cast_shadow_wall_is_a_muro(self):
+        """Guimaráns: dark wall + inland cast shadow — place even with short gravel hardscape."""
+        import streetfront
+        size, px = 32.0, 128
+        rgb = np.zeros((px, px, 3), np.uint8)
+        fy = 8.0
+        for row in range(px):
+            wy = size - (row + 0.5) * size / px
+            if wy >= fy + 3.5:
+                rgb[row, :] = (50, 120, 50)        # lawn behind
+            elif wy >= fy + 0.9:
+                rgb[row, :] = (145, 145, 142)      # short gravel strip
+            elif wy >= fy - 0.4:
+                rgb[row, :] = (20, 20, 18)         # wall
+            elif wy >= fy - 1.0:
+                rgb[row, :] = (35, 35, 30)
+            else:
+                rgb[row, :] = (95, 95, 95)         # asphalt
+            if fy + 0.35 < wy <= fy + 1.0:
+                rgb[row, :] = (28, 30, 25)         # cast shadow inland
+        photo = streetfront.PhotoPaving(rgb, 0.0, 0.0, size)
+        centre = np.array([16.0, fy])
+        out = np.array([0.0, 1.0])
+        self.assertFalse(streetfront.looks_like_paved_apron(photo, centre, out, depth=8.0))
+        self.assertIs(streetfront.has_street_fence(photo, centre, out, depth=8.0), True)
+
+    def test_thick_dark_wall_flush_to_facade_is_a_muro(self):
+        """Tight setback: thick charcoal strip then roof — not an open pharmacy apron."""
+        import streetfront
+        size, px = 32.0, 128
+        rgb = np.zeros((px, px, 3), np.uint8)
+        fy = 8.0
+        for row in range(px):
+            wy = size - (row + 0.5) * size / px
+            if wy >= fy + 2.0:
+                rgb[row, :] = (170, 165, 160)      # roof
+            elif wy >= fy - 0.35:
+                rgb[row, :] = (18, 18, 16)
+            elif wy >= fy - 0.9:
+                rgb[row, :] = (30, 30, 28)
+            else:
+                rgb[row, :] = (95, 95, 95)
+            if fy + 0.35 < wy <= fy + 1.1:
+                rgb[row, :] = (25, 25, 22)
+        photo = streetfront.PhotoPaving(rgb, 0.0, 0.0, size)
+        centre = np.array([16.0, fy])
+        out = np.array([0.0, 1.0])
+        self.assertTrue(streetfront.looks_like_dark_wall_body(photo, centre, out))
+        self.assertTrue(streetfront.looks_like_cast_shadow(photo, centre, out, reach_m=8.0))
+        self.assertIs(streetfront.has_street_fence(photo, centre, out, depth=8.0), True)
+
+    def test_cast_shadow_beats_road_paint_reject(self):
+        """Wall ~1 m off asphalt: paved_share toward road looks like paint — cast must win."""
+        import streetfront
+        size, px = 32.0, 128
+        rgb = np.zeros((px, px, 3), np.uint8)
+        fy = 8.0
+        for row in range(px):
+            wy = size - (row + 0.5) * size / px
+            if wy >= fy + 3.0:
+                rgb[row, :] = (50, 120, 50)
+            elif wy >= fy - 0.4:
+                rgb[row, :] = (18, 18, 16)         # thick dark wall
+            else:
+                rgb[row, :] = (95, 95, 95)         # asphalt close — paint trap
+            if fy + 0.35 < wy <= fy + 1.2:
+                rgb[row, :] = (28, 28, 26)
+        photo = streetfront.PhotoPaving(rgb, 0.0, 0.0, size)
+        centre = np.array([16.0, fy])
+        out = np.array([0.0, 1.0])
+        # Toward-road samples are paved asphalt — would False without cast-first.
+        self.assertTrue(streetfront.looks_like_road_paint(photo, centre, out)
+                        or streetfront.looks_like_dark_wall_body(photo, centre, out))
+        self.assertTrue(streetfront.looks_like_dark_wall_body(photo, centre, out))
+        self.assertIs(streetfront.has_street_fence(photo, centre, out, depth=8.0), True)
+
+    def test_no_photo_skips_fence(self):
         a, d = np.array([10.0, 8.0]), np.array([1.0, 0.0])
         A, D, L2, half = np.array([-50.0, 0.0]), np.array([250.0, 0.0]), 250.0 ** 2, 4.0
-        seed_yes = 0.11
-        self.assertLess(bld._hash01(seed_yes, "es-fence"), bld.GALICIA_FENCE_SHARE)
-        self.assertTrue(bld._galicia_want_fence(None, a, d, 12.0, A, D, L2, half, seed_yes))
-        with patch("buildings._hash01", return_value=0.99):
-            self.assertFalse(bld._galicia_want_fence(None, a, d, 12.0, A, D, L2, half, 0.5))
-        # Geometric fence line for this house/road is at y = half + BACK ≈ 6.2.
+        self.assertFalse(bld._galicia_want_fence(None, a, d, 12.0, A, D, L2, half, 0.11))
         fence_y = 4.0 + bld.GALICIA_FENCE_BACK_M
         photo = self._photo(with_fence=True, fence_y=fence_y)
         self.assertTrue(bld._galicia_want_fence(photo, a, d, 12.0, A, D, L2, half, 0.5))
 
-    def test_photo_false_does_not_suppress_hash_share(self):
-        # Light concrete murros score as "open" in the orthophoto; False must not wipe them.
+    def test_photo_false_suppresses_fence(self):
+        """Open apron / no dark line → no invented muro (Guimaráns pharmacy)."""
         a, d = np.array([10.0, 8.0]), np.array([1.0, 0.0])
         A, D, L2, half = np.array([-50.0, 0.0]), np.array([250.0, 0.0]), 250.0 ** 2, 4.0
         fence_y = 4.0 + bld.GALICIA_FENCE_BACK_M
         photo = self._photo(with_fence=False, fence_y=fence_y)
-        self.assertLess(bld._hash01(0.11, "es-fence"), bld.GALICIA_FENCE_SHARE)
-        self.assertTrue(bld._galicia_want_fence(photo, a, d, 12.0, A, D, L2, half, 0.11))
-        with patch("buildings._hash01", return_value=0.99):
-            self.assertFalse(bld._galicia_want_fence(photo, a, d, 12.0, A, D, L2, half, 0.5))
+        self.assertFalse(bld._galicia_want_fence(photo, a, d, 12.0, A, D, L2, half, 0.11))
+        self.assertEqual(bld.GALICIA_FENCE_SHARE, 0.0)
 
     def test_doors_respects_photo_true(self):
+        """doors() only places gl_* when roadside is OFF; roadside owns the verge when ON."""
         ring = rectangle(10., 8., 22., 18.)
         spec = bld.Spec(ring=ring, floors=2, floor_h=3., height=6., roof="flat",
                         roof_mat=bld.ROOF_FLAT, facade=bld.STUCCO, band=None, shop=False,
@@ -320,7 +461,8 @@ class OrthoFenceDetectTest(unittest.TestCase):
         road = (np.array([(-50.0, 0.0), (200.0, 0.0)]), 4.0, "residential", False)
         fence_y = 4.0 + bld.GALICIA_FENCE_BACK_M
         with patch("buildings._hash01", side_effect=lambda seed, *rest: (
-                0.99 if rest and rest[0] == "es-fence" else 0.1)):
+                0.99 if rest and rest[0] == "es-fence" else 0.1)), \
+             patch("galicia_roadside.ON", False):
             none_rows = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
                                   infer_fences=False, galicia_fences=True, photo=None,
                                   z_at=lambda x, y: 40.0)
@@ -330,6 +472,13 @@ class OrthoFenceDetectTest(unittest.TestCase):
                                  photo=self._photo(with_fence=True, fence_y=fence_y),
                                  z_at=lambda x, y: 40.0)
             self.assertTrue(any(str(r[0]).startswith("fr_fence_gl_") for r in yes_rows))
+        # With roadside ON, doors must not emit verge murros (roadside owns them).
+        with patch("galicia_roadside.ON", True):
+            owned = bld.doors([(spec, 40.0, 41.0)], [road], 0.0, 0.0,
+                              infer_fences=False, galicia_fences=True,
+                              photo=self._photo(with_fence=True, fence_y=fence_y),
+                              z_at=lambda x, y: 40.0)
+            self.assertFalse(any(str(r[0]).startswith("fr_fence_gl_") for r in owned))
 
     def test_zat_failure_skips_panel_not_gmin(self):
         """If drawn_ground fails at a panel, omit it — never stamp house gmin."""
@@ -356,7 +505,10 @@ class OrthoFenceDetectTest(unittest.TestCase):
         a, d = np.array([10.0, 7.5]), np.array([1.0, 0.0])
         A, D, L2, half = np.array([-50.0, 0.0]), np.array([250.0, 0.0]), 250.0 ** 2, 3.5
         # road edge at y=3.5; house at y=7.5 → 4.0 m yard; clear 1.15 → depth ≈ 2.85.
-        self.assertTrue(bld._galicia_want_fence(None, a, d, 12.0, A, D, L2, half, 0.11))
+        # Photo required for want_fence; geometry of the panel line still places clear of the road.
+        fence_y = half + bld.GALICIA_FENCE_BACK_M
+        photo = self._photo(with_fence=True, fence_y=fence_y)
+        self.assertTrue(bld._galicia_want_fence(photo, a, d, 12.0, A, D, L2, half, 0.11))
         rows = bld._galicia_front_fence(SimpleNamespace(seed=0.11), a, d, 12.0, 0.5,
                                         A, D, L2, half, 40.0, False, None)
         self.assertTrue(rows)
@@ -413,7 +565,8 @@ class GaliciaPerimeterTest(unittest.TestCase):
     def test_edge_arcs_parallel_to_footprint(self):
         import galicia_perimeter as gp
         house = rectangle(14., 14., 26., 26.)
-        arcs = gp.edge_arcs(house, street_dir=np.array([0.0, -1.0]), photo=None, yard_out=3.5)
+        arcs = gp.edge_arcs(house, street_dir=np.array([0.0, -1.0]), photo=None, yard_out=3.5,
+                            close_all=True)
         self.assertGreaterEqual(len(arcs), 2)
         # South (street) edge skipped; remaining arcs are axis-aligned with the house.
         for arc in arcs:
@@ -423,6 +576,25 @@ class GaliciaPerimeterTest(unittest.TestCase):
             # Offset outward: west → x≈10.5, east → x≈29.5, north → y≈29.5.
             mid = arc.mean(0)
             self.assertFalse(mid[1] < 12.0)  # no street-front arc
+
+    def test_one_face_closes_full_non_street_perimeter(self):
+        """Shadow on one face is enough — perpendicular faces still get murros."""
+        import galicia_perimeter as gp
+        house = rectangle(14., 14., 26., 26.)
+        photo = SimpleNamespace(fence_score=lambda *a, **k: np.array([0.5]))
+
+        # Only the north face confirms; sides would fail per-edge photo.
+        def only_north(photo, a, b, outward, yard_out):
+            mid = 0.5 * (np.asarray(a) + np.asarray(b))
+            return float(mid[1]) > 25.0
+
+        with patch.object(gp, "_edge_photo_ok", side_effect=only_north), \
+             patch.object(gp, "_edge_hard_reject", return_value=False):
+            self.assertTrue(gp._any_face_photo_ok(photo, house, 3.5))
+            arcs = gp.edge_arcs(house, street_dir=np.array([0.0, -1.0]), photo=photo,
+                                yard_out=3.5, close_all=True)
+        # West + east + north (street/south skipped) → 3 arcs.
+        self.assertEqual(len(arcs), 3)
 
     def test_rows_place_side_panels_not_street(self):
         import galicia_perimeter as gp
@@ -439,9 +611,11 @@ class GaliciaPerimeterTest(unittest.TestCase):
         self.assertTrue(rows)
         self.assertTrue(any(str(r[0]).startswith("fr_fence_gl_") for r in rows))
         fence = [r for r in rows if str(r[0]).startswith("fr_fence_gl_")]
-        # Street sector skipped; panels sit on side/back offsets (y >= ~14 or x offsets).
-        south = [r for r in fence if r[2] < 12.0]
-        other = [r for r in fence if r[2] >= 12.0]
+        for r in fence:
+            self.assertEqual(len(r), 11, "perimeter muro must be an A→B segment")
+        # Street sector skipped; segments sit on side/back offsets (mid y >= ~14 or x offsets).
+        south = [r for r in fence if 0.5 * (r[2] + r[9]) < 12.0]
+        other = [r for r in fence if 0.5 * (r[2] + r[9]) >= 12.0]
         self.assertGreater(len(other), len(south))
         # Yaws are axis-aligned (0/90/180/270), not radial zig-zag.
         for r in fence:
