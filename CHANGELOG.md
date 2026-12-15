@@ -2,6 +2,17 @@
 
 What changed in each release of BeamNG.Earth, newest first.
 
+## 0.1.0 (2026-12-15)
+
+Fork release (`ma1ckel/BeamNG.Earth`): based on upstream **1.11.3-beta**, plus Galician roadside murros work.
+
+### Added
+- **Galician street murros (PNOA):** verge walls as photo-true `gl_*` segments where orthophoto cues exist (no invented walls). Includes road clear (~2.75 m), vegetation/short gap fill, B→D corner connectors, and inland-duplicate suppression.
+- Yard perimeter cierre when PNOA confirms at least one face; street front owned by roadside.
+
+### Notes
+- Build/run from this repo's `main` / tag `v0.1.0`. Upstream downloadables remain on [TecnaGamer releases](https://github.com/TecnaGamer/BeamNG.Earth/releases).
+
 ## 1.11.3 beta (2026-12-09)
 
 **TLDR: which file do I need?**
